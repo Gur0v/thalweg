@@ -84,6 +84,24 @@ procedure Tree_Test is
       return To_String (R);
    end Show;
 
+   --  What should be on the screen: "A 3 3 1914 1074 FOCUSED; ..."
+   function Shown return String is
+      Full : constant Node := S.Nodes (S.Current).Full;
+      R    : Unbounded_String;
+   begin
+      for N in Window loop
+         if S.Nodes (N).Used and then Workspace_Of (S, N) = S.Current and then Full in None | N then
+            declare
+               A : constant Box := (if Full = N then S.Screen else S.Nodes (N).Area);
+            begin
+               Append (R, Name (N) & " " & Image (A.X) & " " & Image (A.Y) & " " & Image (A.Width) & " "
+                       & Image (A.Height) & " " & (if Full = N then "FULL" else Look_Of (S, N)'Image) & ";");
+            end;
+         end if;
+      end loop;
+      return To_String (R);
+   end Shown;
+
    procedure Drag (Source : Node; X, Y : Coordinate) is
       D : Drop;
    begin
@@ -276,7 +294,7 @@ begin
       Start (Height => Integer'Value (Ada.Command_Line.Argument (1)));
       while not End_Of_File loop
          Run (Get_Line);
-         Put_Line (Show (S.Current, Sizes => True));
+         Put_Line (if Ada.Command_Line.Argument_Count > 1 then Shown else Show (S.Current, Sizes => True));
          Flush;
       end loop;
       return;

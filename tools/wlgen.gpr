@@ -1,0 +1,8 @@
+project Wlgen is
+   for Main use ("wlgen.adb");
+   for Object_Dir use external ("OBJ", "../obj") & "/wlgen";
+   for Create_Missing_Dirs use "True";
+   package Compiler is
+      for Default_Switches ("Ada") use ("-gnat2022", "-gnatwa", "-gnatwe", "-O1");
+   end Compiler;
+end Wlgen;

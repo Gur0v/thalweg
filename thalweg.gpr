@@ -1,0 +1,20 @@
+project Thalweg is
+   Obj := external ("OBJ", "obj");
+   for Source_Dirs use ("src", Obj & "/generated");
+   for Object_Dir use Obj & "/objects";
+   for Exec_Dir use Obj;
+   for Create_Missing_Dirs use "True";
+   for Main use ("thalweg.adb");
+   package Compiler is
+      for Default_Switches ("Ada") use ("-gnat2022", "-gnatwaC", "-gnatwe", "-gnata", "-O2", "-g");
+      for Switches ("proto_tables.adb") use ("-gnat2022", "-gnatws", "-O0");
+      for Switches ("proto.ads") use ("-gnat2022", "-gnatws", "-O1");
+      for Switches ("proto.adb") use ("-gnat2022", "-gnatws", "-O1");
+   end Compiler;
+   package Binder is
+      for Default_Switches ("Ada") use ("-Es");
+   end Binder;
+   package Linker is
+      for Default_Switches ("Ada") use ("-lwayland-client");
+   end Linker;
+end Thalweg;

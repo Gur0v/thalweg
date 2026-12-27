@@ -666,15 +666,10 @@ package body Tree with SPARK_Mode is
       end if;
    end Hide;
 
-   procedure To_Scratchpad (S : in out State) is
-      N, Parent, W : Node;
+   procedure Stash (S : in out State; N : Node) is
+      Parent : constant Node := S.Nodes (N).Parent;
+      W      : constant Node := Workspace_Of (S, N);
    begin
-      Whole_Focus (S, N);
-      if N = None then
-         return;
-      end if;
-      Parent := S.Nodes (N).Parent;
-      W := Workspace_Of (S, N);
       if S.Nodes (N).On = Tiled then
          Make_Floating (S, N);
          S.Nodes (N).Unsized := False;
@@ -682,6 +677,15 @@ package body Tree with SPARK_Mode is
       S.Nodes (N).Scratch := True;
       Hide (S, N);
       Fall_Back (S, Parent, W);
+   end Stash;
+
+   procedure To_Scratchpad (S : in out State) is
+      N : Node;
+   begin
+      Whole_Focus (S, N);
+      if N /= None then
+         Stash (S, N);
+      end if;
    end To_Scratchpad;
 
    procedure Show (S : in out State; N : Node) is
