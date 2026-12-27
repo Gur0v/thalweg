@@ -174,7 +174,7 @@ package body Wm is
       if Now /= Written then
          Written := Now;
          Create (F, Out_File, State_File & ".new");
-         Put (F, To_String (Now));
+         Put (F, Slice (Now, 1, Length (Now) - 1));  --  closing the file ends the last line
          Close (F);
          if Files.Exists (State_File) then
             Files.Delete_File (State_File);

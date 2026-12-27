@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Run thalweg on a private headless river and check the screen against the tree.
+"""Run thalweg on a private headless river and check the screen.
 
-usage: on_river.py THALWEG TREE_TEST     needs river, foot, grim, wtype and wlr-randr on PATH
+usage: on_river.py THALWEG TREE_TEST [CASE...]
+needs river, foot, grim, wtype, wlr-randr, swaylock and sway on PATH
 
 Every window is one flat colour, so a screenshot shows where each of them ended up.
 Keys and mouse are virtual devices, as close to the real thing as a test gets.
+A case is a list of commands to compare with the tree, or a special_ function.
 """
-import os, re, shutil, signal, subprocess, sys, tempfile, time
+import concurrent.futures, os, re, shutil, signal, subprocess, sys, tempfile, time
 
-from pointer import Pointer
+from pointer import LEFT, RIGHT, Pointer
 
-thalweg, tree_test = (os.path.abspath(a) for a in sys.argv[1:3])
+thalweg, tree_test = (os.path.abspath(a) for a in sys.argv[1:3])  # or "sway", see special_mouse
 WIDTH, HEIGHT = 1920, 1080
 COLOURS = {n: 0x010101 * (0x40 + 0x18 * i) for i, n in enumerate("ABCDEF")}  # greys look the same at any byte offset
 BORDER = 2
@@ -159,25 +161,233 @@ def run(*commands):
             raise AssertionError(f"{', '.join(done)}\n  expected {want}\n  on screen {on_screen(settle())}") from None
 
 
+def windows(count):
+    for name in "ABCDEF"[:count]:
+        open_window(name)
+
+
+def special_mouse(out):
+    """Screenshots of every kind of mouse operation. Main takes them on sway too, and compares."""
+    def snap(name):
+        time.sleep(0.05)
+        open(os.path.join(out, name), "wb").write(settle().data)
+
+    def press(x, y, button=LEFT):
+        pointer.move(x, y)
+        with_mod(lambda: pointer.button(button, True))
+
+    windows(2)
+    key("logo", name="v")
+    open_window("C")
+    snap("tiled")
+    press(400, 300)
+    snap("pressed")
+    #  Not right beside where a title bar would be: on that bit of border sway makes tabs
+    for x in (2, 60, 300, 480, 700, 940, 1000, 1200, 1440, 1700, 1915):
+        for y in (2, 50, 200, 270, 400, 520, 580, 700, 900, 1075):
+            pointer.move(x, y)
+            snap(f"over {x},{y}")
+    pointer.move(1440, 270)
+    pointer.button(LEFT, False)
+    snap("swapped")
+    for n, (start, stop) in enumerate([((1100, 200), (900, 300)), ((1700, 900), (1500, 500)), ((300, 900), (500, 100))]):
+        press(*start, button=RIGHT)
+        pointer.move(*stop)
+        snap(f"resizing {n}")
+        pointer.button(RIGHT, False)
+        snap(f"resized {n}")
+    key("logo", "shift", name="space")
+    snap("floating")
+    press(960, 540)
+    for stop in ((700, 300), (10, 10), (1900, 1000), (1000, 600)):
+        pointer.move(*stop)
+        snap(f"moving {stop}")
+    pointer.button(LEFT, False)
+    for n, (start, by) in enumerate([((-100, -100), (-60, -80)), ((100, 100), (70, 30)), ((-100, 100), (300, -200))]):
+        x, y = 1000 + start[0], 600 + start[1]
+        press(x, y, button=RIGHT)
+        pointer.move(x + by[0], y + by[1])
+        snap(f"resizing floating {n}")
+        pointer.button(RIGHT, False)
+        snap(f"resized floating {n}")
+
+
+def state_lines():
+    return open(state).read().splitlines() if os.path.exists(state) else []
+
+
+def thalweg_pid():
+    out = subprocess.run(["pgrep", "-P", str(shell_pid()), "-x", "thalweg"], capture_output=True, text=True).stdout
+    return int(out) if out.strip() else 0
+
+
+def shell_pid():
+    return int(open(ready).read().split()[1])
+
+
+def replaced(old):
+    wait(lambda: thalweg_pid() not in (0, old), "a new thalweg")
+
+
+def special_restart():
+    run("open", "open", "float", "open", "open", "stash", "send 3", "goto 3", "open", "goto 1", "focus left")
+    settle()
+    before, seen = state_lines(), set(on_screen(settle()))
+    old = thalweg_pid()
+    os.kill(old, signal.SIGKILL)
+    replaced(old)
+    wait(lambda: sorted(state_lines()) == sorted(before), f"windows back in place\n{before}\n{state_lines()}")
+    wait(lambda: set(on_screen(settle())) == seen, "the same windows in view")
+    old = thalweg_pid()
+    key("logo", "shift", name="c")
+    replaced(old)
+    wait(lambda: sorted(state_lines()) == sorted(before), "windows back in place after a clean restart")
+
+
+def special_lock():
+    run("open", "open")
+    lock = start("swaylock", "-c", "123456")
+    wait(lambda: Shot().at(5, 5) == 0x123456, "the lock screen")
+    key("logo", name="q")
+    key("logo", name="5")
+    with_mod(lambda: pointer.drag((100, 100), (1500, 500)))
+    lock.send_signal(signal.SIGUSR1)
+    wait(lambda: Shot().at(5, 5) != 0x123456, "the end of the lock screen")
+    pointer.move(WIDTH - 1, HEIGHT - 1)
+    run("focus left", "focus right", "close")
+
+
+def special_repeat():
+    run("open", "open", "open", "open", "focus right")
+    subprocess.run(["wtype", "-M", "logo", "-M", "shift", "-P", "Right", "-s", "1000", "-p", "Right"], env=env, check=True)
+    done.extend(["move right"] * 3)
+    run("focus left")
+
+
+def special_short_lived():
+    """River 0.5.2 takes the session down with a window that closes too early, if not looked after"""
+    run("open")
+    for i in range(60):
+        child = subprocess.Popen(["foot", "-c", "/dev/null", "true"], env=env, stdout=log, stderr=log)
+        time.sleep(0.002 * i)
+        child.kill()
+        child.wait()
+    assert river.poll() is None, "river died"
+    run("open", "focus left")
+
+
+def special_hang():
+    """Stuck on a pipe nobody reads, thalweg has to give up by itself"""
+    run("open", "open")
+    old = thalweg_pid()
+    os.mkfifo(state + ".new")
+    key("logo", name="2")
+    time.sleep(4)
+    assert thalweg_pid() == old, "gave up too early"
+    os.unlink(state + ".new")
+    wait(lambda: thalweg_pid() not in (0, old), "thalweg to give up")
+    wait(lambda: len(state_lines()) == 3, "windows back in place")
+
+
+SWAY = """
+default_border pixel 2
+default_floating_border pixel 2
+gaps inner 3
+floating_modifier Mod4 normal
+client.focused #285577 #285577 #ffffff #285577 #285577
+client.focused_inactive #5f676a #5f676a #ffffff #5f676a #5f676a
+client.unfocused #222222 #222222 #ffffff #222222 #222222
+output * resolution 1920x1080
+output * bg #000000 solid_color
+bindsym Mod4+v splitv
+bindsym Mod4+Shift+space floating toggle
+exec echo $WAYLAND_DISPLAY >READY
+"""
+
+CASES = [
+    "special_hang", "special_restart", "special_lock", "special_repeat", "special_short_lived",
+    "open, open, open, focus left, move left, move down",
+    "open, open, splitv, open, parent, move left, splith, open",
+    "open, open, toggle, open, focus up, close, toggle",
+    "open, open, open, drag A 1440 540, drag B 960 1070",
+    "open, open, splitv, open, drag A 1440 1070, drag C 5 540",
+    "open, open, open, full, focus left, full, full",
+    "open, open, float, layer, layer, float",
+    "open, open, open, stash, stash, show, show, show",
+    "open, open, send 3, goto 3, open, goto 1, goto 3, move left",
+    "open, float, open, open, focus left, drag B 1900 540",
+]
+
+
+def main():
+    """Every case on a river of its own, a few at a time"""
+    shots = [tempfile.mkdtemp(prefix="shots-") for _ in range(2)]
+    #  The slowest first
+    jobs = [(thalweg, "special_mouse " + shots[0]), ("sway", "special_mouse " + shots[1])] + [(thalweg, c) for c in CASES]
+
+    def one(job):
+        done = subprocess.run([sys.executable, __file__, job[0], tree_test, job[1]], capture_output=True, text=True)
+        print("ok  " if done.returncode == 0 else "FAIL", job[1], flush=True)
+        if done.returncode:
+            print(done.stderr[-1500:], flush=True)
+        return done.returncode == 0
+
+    with concurrent.futures.ThreadPoolExecutor(5) as pool:
+        good = all(list(pool.map(one, jobs)))
+    names = sorted(set(os.listdir(shots[0])) | set(os.listdir(shots[1])))
+    different = 0
+    for name in names:
+        ours, theirs = (open(p, "rb").read() if os.path.exists(p) else b""
+                        for p in (os.path.join(d, name) for d in shots))
+        if ours != theirs:
+            off = [i // 3 for i, (a, b) in enumerate(zip(ours, theirs)) if abs(a - b) > 1]
+            if off or len(ours) != len(theirs):
+                different += 1
+                xs, ys = [i % WIDTH for i in off], [i // WIDTH for i in off]
+                print(f"unlike sway: {name}: {len(off)} bytes" + (
+                    f" within {min(xs)},{min(ys)} to {max(xs)},{max(ys)}" if off else ", one is missing"))
+    print(f"mouse: {len(names) - different} of {len(names)} screenshots are the same as sway's")
+    if good and names and not different:
+        for d in shots:
+            shutil.rmtree(d)
+        print("on river: ok")
+    else:
+        print("screenshots left in", *shots)
+        sys.exit(1)
+
+
+if len(sys.argv) < 4:
+    shutil.rmtree(runtime)
+    main()
+    sys.exit()
+
 river, failed = None, False
 try:
-    river = subprocess.Popen(
-        ["river", "-no-xwayland", "-log-level", "info", "-c",
-         f"echo $WAYLAND_DISPLAY >{runtime}/ready; while [ -S $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY ]; do {thalweg}; "
-         "sleep 0.1; done"],
-        env=env, stdout=log, stderr=log)
     ready = os.path.join(runtime, "ready")
-    wait(lambda: os.path.exists(ready) and open(ready).read().strip(), "river")
-    env["WAYLAND_DISPLAY"] = open(ready).read().strip()
-    subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--custom-mode", f"{WIDTH}x{HEIGHT}"], env=env, check=True)
+    if sys.argv[1] == "sway":
+        config = os.path.join(runtime, "config")
+        open(config, "w").write(SWAY.replace("READY", ready))
+        river = subprocess.Popen(["sway", "-c", config], env=env, stdout=log, stderr=log)
+    else:
+        river = subprocess.Popen(
+            ["river", "-no-xwayland", "-log-level", "info", "-c",
+             f"echo $WAYLAND_DISPLAY $$ >{ready}; while [ -S $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY ]; do {thalweg}; "
+             "sleep 0.1; done"],
+            env=env, stdout=log, stderr=log)
+    env["WAYLAND_DISPLAY"] = wait(lambda: os.path.exists(ready) and open(ready).read().split(), "river")[0]
+    state = os.path.join(runtime, "thalweg-" + env["WAYLAND_DISPLAY"])
+    if sys.argv[1] != "sway":
+        subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--custom-mode", f"{WIDTH}x{HEIGHT}"], env=env, check=True)
+        wait(lambda: os.path.exists(state), "thalweg")
     pointer = Pointer(os.path.join(runtime, env["WAYLAND_DISPLAY"]), WIDTH, HEIGHT)
     pointer.move(WIDTH - 1, HEIGHT - 1)
-    state = os.path.join(runtime, "thalweg-" + env["WAYLAND_DISPLAY"])
-    wait(lambda: os.path.exists(state), "thalweg")
 
-    for case in sys.argv[3:] or ["open, open, open, focus left, move left, move down"]:
-        run(*case.split(", "))
-    print("on river: ok")
+    for case in sys.argv[3:]:
+        if case.startswith("special_"):
+            name, *rest = case.split()
+            globals()[name](*rest)
+        else:
+            run(*case.split(", "))
 except BaseException:
     failed = True
     if "WAYLAND_DISPLAY" in env:

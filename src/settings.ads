@@ -12,7 +12,7 @@ package Settings is
    Focused_Colour          : constant Unsigned_32 := 16#285577#;
    Focused_Inactive_Colour : constant Unsigned_32 := 16#5F676A#;
    Unfocused_Colour        : constant Unsigned_32 := 16#222222#;
-   Drop_Colour             : constant Unsigned_32 := Focused_Colour;  --  drawn half transparent
+   Drop_Colour             : constant Unsigned_32 := 16#285577#;  --  drawn half transparent
 
    Repeat_Rate  : constant := 25;   --  keys a second
    Repeat_Delay : constant := 600;  --  milliseconds
