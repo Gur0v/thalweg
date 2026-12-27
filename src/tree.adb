@@ -1158,15 +1158,16 @@ package body Tree with SPARK_Mode is
    end Content;
 
    procedure Aim (S : State; Source : Window; X, Y : Coordinate; D : in out Drop) is
+      subtype Reach is Integer range 2 * Coordinate'First .. 2 * Coordinate'Last;
       Over    : constant Node := Window_At (S, X, Y);
       Inside  : constant Box := Content (S, Over);
       Current : Node := Over;
       Parent  : Node;
       Area    : Box;
-      Top     : Integer := Inside.Y + Layout_Edge;
-      Bottom  : Integer := Inside.Y + Inside.Height - Layout_Edge;
-      Before  : Integer := Inside.X + Layout_Edge;
-      Behind  : Integer := Inside.X + Inside.Width - Layout_Edge;
+      Top     : Reach := Inside.Y + Layout_Edge;
+      Bottom  : Reach := Inside.Y + Inside.Height - Layout_Edge;
+      Before  : Reach := Inside.X + Layout_Edge;
+      Behind  : Reach := Inside.X + Inside.Width - Layout_Edge;
       Lone    : Boolean := True;
       Strip   : Length;
       Closest : Integer;

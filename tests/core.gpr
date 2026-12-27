@@ -9,6 +9,7 @@ project Core is
       for Default_Switches ("Ada") use ("-gnat2022", "-gnatwa", "-gnatwe", "-gnata", "-O1", "-g");
    end Compiler;
    package Prove is
-      for Proof_Switches ("Ada") use ("--level=2", "--checks-as-errors=on", "--warnings=error");
+      for Proof_Switches ("Ada") use
+        ("--level=1", "--prover=cvc5,z3", "--no-inlining", "--checks-as-errors=on", "--warnings=error");
    end Prove;
 end Core;
