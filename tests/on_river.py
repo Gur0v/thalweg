@@ -2,7 +2,7 @@
 """Run thalweg on a private headless river and check the screen.
 
 usage: on_river.py THALWEG TREE_TEST [CASE...]
-needs river, foot, grim, wtype, wlr-randr, swaylock and sway on PATH
+needs river, foot, fuzzel, grim, wtype, wlr-randr, swaylock and sway on PATH
 
 Every window is one flat colour, so a screenshot shows where each of them ended up.
 Keys and mouse are virtual devices, as close to the real thing as a test gets.
@@ -289,6 +289,19 @@ def special_hang():
     wait(lambda: len(state_lines()) == 3, "windows back in place")
 
 
+def special_exit():
+    """One keyboard for each question: the prompt closes when a keyboard goes away"""
+    run("open")
+    ask = "-M logo -M shift -k e -m shift -m logo -s 1000".split()
+    for answer in ("-k Escape", "-k Return", "no -s 300 -k Return"):
+        subprocess.run(["wtype", *ask, *answer.split()], env=env, check=True)
+        time.sleep(0.5)
+        assert river.poll() is None, f"{answer} ended the session"
+    run("open", "focus left")
+    subprocess.run(["wtype", *ask, "yes", "-s", "300", "-k", "Return"], env=env, check=True)
+    wait(lambda: river.poll() is not None, "the end of the session")
+
+
 SWAY = """
 default_border pixel 2
 default_floating_border pixel 2
@@ -305,7 +318,7 @@ exec echo $WAYLAND_DISPLAY >READY
 """
 
 CASES = [
-    "special_hang", "special_restart", "special_lock", "special_repeat", "special_short_lived",
+    "special_hang", "special_exit", "special_restart", "special_lock", "special_repeat", "special_short_lived",
     "open, open, open, focus left, move left, move down",
     "open, open, splitv, open, parent, move left, splith, open",
     "open, open, toggle, open, focus up, close, toggle",
