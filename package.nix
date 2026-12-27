@@ -8,6 +8,7 @@
   wayland,
   wayland-protocols,
   wayland-scanner,
+  writeText,
   z3,
   # The text of an Ada package like src/settings.ads, which it replaces
   settings ? null,
@@ -71,7 +72,7 @@ stdenv.mkDerivation {
   WAYLAND_XML = "${lib.getOutput "out" wayland-scanner}/share/wayland/wayland.xml";
 
   postPatch = lib.optionalString (settings != null) ''
-    cp ${builtins.toFile "settings.ads" settings} src/settings.ads
+    cp ${writeText "settings.ads" settings} src/settings.ads
   '';
   buildPhase = "sh build.sh";
   installPhase = ''
