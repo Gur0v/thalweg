@@ -242,6 +242,14 @@ def special_restart():
     key("logo", "shift", name="c")
     replaced(old)
     wait(lambda: sorted(state_lines()) == sorted(before), "windows back in place after a clean restart")
+    #  Without thalweg river shows every window, so the pointer is over one for a moment
+    pointer.move(400, 300)
+    run("goto 5")
+    old = thalweg_pid()
+    os.kill(old, signal.SIGKILL)
+    replaced(old)
+    settle()
+    assert state_lines()[0].startswith("5 "), f"on another workspace after a restart: {state_lines()[0]}"
 
 
 def special_lock():
@@ -307,6 +315,28 @@ def special_slow_app():
         wait(lambda: on_screen(settle())[focused][1] == LOOKS["FOCUSED"], f"focus on {focused}")
     assert open(log.name).read().count("timeout occurred") == before, "river waited for the window"
 
+    #  It misses a new size, which river waits for, but only once
+    key("logo", "shift", name="space")
+    wait(lambda: open(log.name).read().count("timeout occurred") > before, "river to wait for the new size")
+    settle()
+    before = open(log.name).read().count("timeout occurred")
+    for i in range(20):
+        pointer.move(WIDTH - 100, HEIGHT // 2)
+        pointer.move(100, HEIGHT // 2)
+    wait(lambda: on_screen(settle())["A"][1] == LOOKS["FOCUSED"], "focus on the last window crossed")
+    assert open(log.name).read().count("timeout occurred") == before, "river waited again"
+
+
+def special_stubborn_app():
+    """A floating window that keeps its size is not cropped or moved by dragging its corners"""
+    run("open")
+    Dialog(os.path.join(runtime, env["WAYLAND_DISPLAY"]), 400, 200, COLOURS["F"] & 0xFF, False)
+    x, y, w, h = place = wait(lambda: Shot().rect(COLOURS["F"]), "the dialog")
+    for start, by in ((x + w - 5, y + h - 5), -90), ((x + 5, y + 5), 90):
+        with_mod(lambda: pointer.drag(start, (start[0] + by, start[1] + by), RIGHT))
+        now = settle().rect(COLOURS["F"])
+        assert now == place, f"was at {place}, is at {now}"
+
 
 def special_request():
     """A workspace number sent to the socket goes there, nonsense does nothing"""
@@ -364,7 +394,7 @@ exec echo $WAYLAND_DISPLAY >READY
 
 CASES = [
     "special_hang", "special_exit", "special_restart", "special_lock", "special_repeat", "special_short_lived",
-    "special_dialog", "special_slow_app", "special_request",
+    "special_dialog", "special_slow_app", "special_stubborn_app", "special_request",
     "open, open, open, focus left, move left, move down",
     "open, open, splitv, open, parent, move left, splith, open",
     "open, open, toggle, open, focus up, close, toggle",
@@ -430,7 +460,7 @@ try:
     else:
         river = subprocess.Popen(
             ["river", "-no-xwayland", "-log-level", "info", "-c",
-             f"echo $WAYLAND_DISPLAY $$ >{ready}; while [ -S $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY ]; do {thalweg}; "
+             f"echo $WAYLAND_DISPLAY $$ >{ready}; while kill -0 $PPID; do {thalweg}; "
              "sleep 0.1; done"],
             env=env, stdout=log, stderr=log, start_new_session=True)
     env["WAYLAND_DISPLAY"] = wait(lambda: os.path.exists(ready) and open(ready).read().split(), "river")[0]

@@ -14,7 +14,7 @@ Then, from a TTY:
 
 ```sh
 PATH=$PWD/result/bin:$PWD/result-2/bin:$PATH
-river -c 'while [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; do thalweg; sleep 0.2; done'
+river -c 'while kill -0 $PPID; do thalweg; sleep 0.2; done'
 ```
 
 The loop starts thalweg again when you restart it. Your windows stay open and keep their workspaces.

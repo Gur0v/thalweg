@@ -118,6 +118,7 @@ package body Wl is
       function alarm (Seconds : unsigned) return unsigned with Import, Convention => C;
       Patience : constant := 5;
       Left     : unsigned with Unreferenced;
+      Sent     : int with Unreferenced;
 
       Woken : Boolean;
       P     : Poll_Array (1 .. 1 + Extra'Length);
@@ -141,6 +142,7 @@ package body Wl is
          wl_display_cancel_read (Display);
       end if;
       Deliver;
+      Sent := wl_display_flush (Display);  --  answer before the caller goes on
    end Dispatch;
 
    procedure Disconnect is

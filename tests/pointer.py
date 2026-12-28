@@ -10,7 +10,7 @@ class Client:
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.connect(path)
         self.send(1, 1, struct.pack("=I", 2))  # wl_display.get_registry
-        names = {interface: name for name, interface, _ in self.globals()}
+        names = self.globals()
         for new, interface in enumerate(interfaces, 4):
             text = interface.encode() + b"\0"
             text += b"\0" * (-len(text) % 4)
@@ -38,13 +38,13 @@ class Client:
 
     def globals(self):
         self.send(1, 0, struct.pack("=I", 3))
-        found = []
+        found = {}
         for target, _, data in self.events():
             if target == 3:
                 return found
             if target == 2:
                 name, size = struct.unpack("=II", data[:8])
-                found.append((name, data[8:7 + size].decode(), struct.unpack("=I", data[-4:])[0]))
+                found[data[8:7 + size].decode()] = name
 
     def sync(self, new):
         self.send(1, 0, struct.pack("=I", new))
@@ -99,9 +99,8 @@ class Pointer(Client):
         self.send(5, 4)
         self.sync()
 
-    def drag(self, start, *stops, button=LEFT):
+    def drag(self, start, stop, button=LEFT):
         self.move(*start)
         self.button(button, 1)
-        for stop in stops:
-            self.move(*stop)
+        self.move(*stop)
         self.button(button, 0)

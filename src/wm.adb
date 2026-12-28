@@ -56,6 +56,7 @@ package body Wm is
       Told       : Boolean := False;       --  and whether it was
       Tiled      : Boolean := False;
       Full       : Boolean := False;
+      Resizing   : Boolean := False;       --  told that the mouse is changing its size
       Doomed     : Boolean := False;
    end record;
    package Client_Lists is new Ada.Containers.Vectors (Positive, Client);
@@ -93,6 +94,7 @@ package body Wm is
    Pressed_On : Tree.Node := None;   --  set when the app asked
    Released  : Boolean := False;
    Dragged   : Tree.Node := None;
+   Anchored  : Tree.Node := None;    --  the floating window being resized, until its last size is in
    Start_X, Start_Y : Coordinate := 0;
    Start_Area       : Box;
    Edge_X, Edge_Y   : Side := Centre;
@@ -469,7 +471,7 @@ package body Wm is
       else
          declare
             A     : Box := S.Nodes (C.Slot).Area;
-            Shown : constant Boolean := Op = Resize_Floating and then Dragged = C.Slot;
+            Shown : constant Boolean := Anchored = C.Slot;
          begin
             --  The edge opposite to the one being dragged stays put
             if Shown and then Edge_X = Left then
@@ -481,6 +483,9 @@ package body Wm is
             Place (S, C.Slot, (A.X, A.Y, Outer_Width, Outer_Height));
          end;
       end if;
+      --  Its own choice needs no answer, and any other size has to be asked for again
+      C.Asked.Width := C.Width;
+      C.Asked.Height := C.Height;
    end On_Dimensions;
 
    overriding procedure On_Fullscreen_Requested
@@ -845,13 +850,21 @@ package body Wm is
          Extent_X := S.Nodes (Beside_X).Area.Width;
          Extent_Y := S.Nodes (Beside_Y).Area.Height;
          Set_Cursor
-           (if Edge_Y = Up then (if Edge_X = Left then Wp_Cursor_Shape_Device_V1_Shape_Nw_Resize
-                                 else Wp_Cursor_Shape_Device_V1_Shape_Ne_Resize)
-            else (if Edge_X = Left then Wp_Cursor_Shape_Device_V1_Shape_Sw_Resize
-                  else Wp_Cursor_Shape_Device_V1_Shape_Se_Resize));
+           (case Edge_Y is
+               when Up     => (case Edge_X is
+                                  when Left   => Wp_Cursor_Shape_Device_V1_Shape_Nw_Resize,
+                                  when Right  => Wp_Cursor_Shape_Device_V1_Shape_Ne_Resize,
+                                  when others => Wp_Cursor_Shape_Device_V1_Shape_N_Resize),
+               when Down   => (case Edge_X is
+                                  when Left   => Wp_Cursor_Shape_Device_V1_Shape_Sw_Resize,
+                                  when Right  => Wp_Cursor_Shape_Device_V1_Shape_Se_Resize,
+                                  when others => Wp_Cursor_Shape_Device_V1_Shape_S_Resize),
+               when others => (if Edge_X = Left then Wp_Cursor_Shape_Device_V1_Shape_W_Resize
+                               else Wp_Cursor_Shape_Device_V1_Shape_E_Resize));
       else
          Set_Cursor (Wp_Cursor_Shape_Device_V1_Shape_Grab);
       end if;
+      Anchored := (if Op = Resize_Floating then Dragged else None);
       Op_Start_Pointer (Seat);
    end Begin_Operation;
 
@@ -930,6 +943,11 @@ package body Wm is
       Full : constant Boolean := Home /= None and then S.Nodes (Home).Full = C.Slot;
       Area : Box;
    begin
+      if C.Resizing and then Op = Idle then
+         Inform_Resize_End (C.Win);
+         C.Resizing := False;
+      end if;
+
       if Full /= C.Full and then not Screens.Is_Empty then
          if Full then
             Fullscreen (C.Win, Screens (1).Output);
@@ -960,6 +978,10 @@ package body Wm is
             Area := Content (if Area.Width = 0 then S.Usable else Area);
          end if;
          if not C.Told or else Area.Width /= C.Asked.Width or else Area.Height /= C.Asked.Height then
+            if Op in Resize_Tiled | Resize_Floating and then not C.Resizing then
+               Inform_Resize_Start (C.Win);
+               C.Resizing := True;
+            end if;
             Propose_Dimensions (C.Win, Integer_32 (Area.Width), Integer_32 (Area.Height));
             C.Asked := Area;
             C.Told := True;
@@ -990,6 +1012,15 @@ package body Wm is
 
    overriding procedure On_Manage_Start (H : in out Session; Self : River_Window_Manager_V1) is
    begin
+      --  River only tells the room beside panels in the next round, so do not lay out windows twice
+      if not Ready and then not Screens.Is_Empty and then Screens (1).Usable.Width = 0 then
+         Manage_Finish (Self);
+         return;
+      end if;
+
+      if Op = Idle then
+         Anchored := None;
+      end if;
       for C of Clients loop
          if C.Fresh then
             Place_New (C);
@@ -1004,8 +1035,11 @@ package body Wm is
          if Binds_Dirty then
             Update_Binds;
          end if;
-         if Entered_Now and then Moved and then Op = Idle and then not Locked then
-            Focus_On (Slot_Of (Entered));  --  not when a window slid under a resting pointer
+         --  Not when a window slid under a resting pointer, or is only in view because thalweg was away
+         if Entered_Now and then Moved and then Op = Idle and then not Locked
+           and then Visible (Slot_Of (Entered))
+         then
+            Focus_On (Slot_Of (Entered));
          end if;
          Entered_Now := False;
          if Pressed /= Idle then
@@ -1123,6 +1157,11 @@ package body Wm is
    overriding procedure On_Render_Start (H : in out Session; Self : River_Window_Manager_V1) is
       Root : Tree.Node;
    begin
+      if not Ready then
+         Render_Finish (Self);
+         return;
+      end if;
+
       --  Tiled windows at the bottom, then the floating ones from back to front
       for C of Clients loop
          if C.Fresh then
@@ -1241,7 +1280,9 @@ package body Wm is
          end if;
 
          if Ready then
-            Save;
+            if Op = Idle then
+               Save;
+            end if;
             if not Started and then Settings.Startup /= "" then
                Ignored := Processes.Start (Settings.Startup);
             end if;
