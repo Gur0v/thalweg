@@ -57,7 +57,7 @@ index b8ccfb5..2739bf0 100644
  
  fn queueButton(listener: *wl.Listener(*wlr.Pointer.event.Button), event: *wlr.Pointer.event.Button) void {
 diff --git a/river/Seat.zig b/river/Seat.zig
-index 171a2d2..dcf073a 100644
+index 171a2d2..f58237a 100644
 --- a/river/Seat.zig
 +++ b/river/Seat.zig
 @@ -58,8 +58,7 @@ pub const Event = union(enum) {
@@ -80,7 +80,19 @@ index 171a2d2..dcf073a 100644
  } = .{},
  
  /// State sent to the wm in the latest manage sequence.
-@@ -419,8 +421,7 @@ pub fn destroy(seat: *Seat) void {
+@@ -340,9 +342,8 @@ pub fn create(name: [*:0]const u8, transient: ?*ext.TransientSeatV1) !void {
+     const seat = try util.gpa.create(Seat);
+     errdefer util.gpa.destroy(seat);
+ 
+-    // Empirically, this limit is not hit in practice unless the window manager hangs.
+-    // TODO have better reasoning for choosing this capacity.
+-    var event_queue: std.Deque(Event) = try .initCapacity(util.gpa, 1024);
++    // A 1000 Hz mouse queues 2000 events a second, and thalweg ends a hang after 5 seconds.
++    var event_queue: std.Deque(Event) = try .initCapacity(util.gpa, 16384);
+     errdefer event_queue.deinit(util.gpa);
+ 
+     const event_loop = server.wl_server.getEventLoop();
+@@ -419,8 +420,7 @@ pub fn destroy(seat: *Seat) void {
                  data.keyboard.dropEvent();
                  data.keymap.unref();
              },
@@ -90,7 +102,7 @@ index 171a2d2..dcf073a 100644
              .pointer_button,
              .pointer_axis,
              .pointer_frame,
-@@ -506,8 +507,10 @@ pub fn processEvents(seat: *Seat) void {
+@@ -506,8 +506,10 @@ pub fn processEvents(seat: *Seat) void {
              .keyboard_modifiers => |ev| ev.keyboard.processModifiers(ev.modifiers),
              .keyboard_keymap => |ev| ev.keyboard.processKeymap(ev.keymap),
  
@@ -103,7 +115,7 @@ index 171a2d2..dcf073a 100644
              .pointer_button => |ev| seat.cursor.processButton(&ev),
              .pointer_axis => |ev| seat.cursor.processAxis(&ev),
              .pointer_frame => seat.wlr_seat.pointerNotifyFrame(),
-@@ -862,8 +865,8 @@ pub fn manageStart(seat: *Seat) void {
+@@ -862,8 +864,8 @@ pub fn manageStart(seat: *Seat) void {
          }
  
          {
@@ -114,7 +126,7 @@ index 171a2d2..dcf073a 100644
              if (new or x != seat.wm_sent.x or y != seat.wm_sent.y) {
                  if (seat_v1.getVersion() >= 2) {
                      seat_v1.sendPointerPosition(x, y);
-@@ -888,9 +891,7 @@ pub fn manageStart(seat: *Seat) void {
+@@ -888,9 +890,7 @@ pub fn manageStart(seat: *Seat) void {
          }
  
          if (seat.op) |*op| {
@@ -125,6 +137,14 @@ index 171a2d2..dcf073a 100644
  
              if (seat.wm_scheduled.op_release and !op.sent_release) {
                  seat_v1.sendOpRelease();
+@@ -1006,6 +1006,7 @@ fn handleRequestInert(
+ 
+ fn handleDestroy(_: *river.SeatV1, seat: *Seat) void {
+     seat.object = null;
++    seat.wm_requested = .{};
+     seat.cursor.opEndPointer();
+ 
+     seat.layer_shell.makeInert();
 @@ -1138,6 +1139,8 @@ pub fn manageFinish(seat: *Seat) void {
      if (seat.wm_requested.pointer_warp) |target| {
          seat.wm_requested.pointer_warp = null;
@@ -145,6 +165,38 @@ index 171a2d2..dcf073a 100644
              };
              seat.cursor.opStartPointer();
          },
+@@ -1186,10 +1189,10 @@ pub fn focus(seat: *Seat, new_focus: Focus) void {
+     var target = new_focus;
+     if (target == .window) {
+         switch (target.window.state) {
+-            .init => unreachable,
+             .ready, .initialized, .mapped => {},
+             // This branch can be hit if e.g. the river_window_v1 outlives the xdg_toplevel
+-            .closing => target = .none,
++            // or, for .init, if the window hid itself while the screen was locked
++            .init, .closing => target = .none,
+         }
+     }
+ 
+@@ -1353,6 +1356,8 @@ pub fn matchXkbBinding(
+ }
+ 
+ pub fn matchPointerBinding(seat: *Seat, button: u32) ?*PointerBinding {
++    // wlroots must see the release of the button, or the drag never ends
++    if (seat.drag == .pointer) return null;
+     const wlr_keyboard = seat.wlr_seat.getKeyboard() orelse return null;
+     const modifiers = wlr_keyboard.getModifiers();
+ 
+@@ -1551,6 +1556,9 @@ fn handleDragDestroy(listener: *wl.Listener(*wlr.Drag), _: *wlr.Drag) void {
+     const seat: *Seat = @fieldParentPtr("drag_destroy", listener);
+     seat.drag_destroy.link.remove();
+ 
++    // wlroots ignores a new keyboard focus during a drag
++    seat.keyboardEnterOrLeave(seat.focused.surface());
++
+     switch (seat.drag) {
+         .none => unreachable,
+         .pointer => {
 diff --git a/river/Server.zig b/river/Server.zig
 index 1c08f2a..63ec32c 100644
 --- a/river/Server.zig
@@ -216,10 +268,37 @@ index 1c08f2a..63ec32c 100644
          global == server.xdg_foreign_v2.exporter.global or
          global == server.xdg_foreign_v2.importer.global or
 diff --git a/river/Window.zig b/river/Window.zig
-index c82dea9..4f1d8d0 100644
+index c82dea9..ea436d2 100644
 --- a/river/Window.zig
 +++ b/river/Window.zig
-@@ -952,8 +952,19 @@ pub fn renderFinish(window: *Window) void {
+@@ -352,7 +352,8 @@ pub fn destroy(window: *Window) void {
+     {
+         var it = server.input_manager.seats.iterator(.forward);
+         while (it.next()) |seat| {
+-            assert(seat.focused != .window or seat.focused.window != window);
++            // Still focused if it never got mapped and the window manager was away
++            if (seat.focused == .window and seat.focused.window == window) seat.focus(.none);
+         }
+     }
+ 
+@@ -413,6 +414,16 @@ pub fn manageStart(window: *Window) void {
+             window.node.link.init();
+ 
+             window.makeInert();
++
++            // Not in unmap(), which a window that never got mapped does not go through
++            if (window.foreign_toplevel_handle) |handle| {
++                handle.destroy();
++                window.foreign_toplevel_handle = null;
++            }
++            if (window.wlr_toplevel_handle) |handle| {
++                handle.destroy();
++                window.wlr_toplevel_handle = null;
++            }
+         },
+         .ready, .initialized, .mapped => {
+             const wm_v1 = server.wm.object orelse return;
+@@ -952,8 +963,19 @@ pub fn renderFinish(window: *Window) void {
      // scale events for a temporary state that will never be rendered.
      //
      // TODO(wlroots) provide a way to batch changes to the scene graph.
@@ -241,6 +320,23 @@ index c82dea9..4f1d8d0 100644
  
      window.box.width = window.rendering_sent.width;
      window.box.height = window.rendering_sent.height;
+@@ -1221,16 +1243,6 @@ pub fn unmap(window: *Window) void {
+ 
+     server.wm.dirtyWindowing();
+ 
+-    if (window.foreign_toplevel_handle) |handle| {
+-        handle.destroy();
+-        window.foreign_toplevel_handle = null;
+-    }
+-
+-    if (window.wlr_toplevel_handle) |handle| {
+-        handle.destroy();
+-        window.wlr_toplevel_handle = null;
+-    }
+-
+     {
+         var it = server.input_manager.seats.iterator(.forward);
+         while (it.next()) |seat| {
 diff --git a/river/XdgToplevel.zig b/river/XdgToplevel.zig
 index 1a69598..635c9a4 100644
 --- a/river/XdgToplevel.zig
