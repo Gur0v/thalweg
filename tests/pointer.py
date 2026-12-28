@@ -65,11 +65,12 @@ class Dialog(Client):
         self.send(8, 0, struct.pack("=II", 14, 9))  # create
         self.send(14, 1, struct.pack("=I", 1 if own_frame else 2))  # request_mode
         self.size = struct.pack("=II", width, height)
+        self.stuck = False
         threading.Thread(target=self.draw, daemon=True).start()
 
     def draw(self):
         for target, opcode, data in self.events():
-            if (target, opcode) == (10, 0):  # configure
+            if (target, opcode) == (10, 0) and not self.stuck:  # configure
                 self.send(10, 4, data)  # ack_configure
                 self.send(11, 7, self.size)  # set_max_size
                 self.send(11, 8, self.size)  # set_min_size

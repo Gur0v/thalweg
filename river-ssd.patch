@@ -69,10 +69,35 @@ index 1c08f2a..63ec32c 100644
          global == server.xdg_foreign_v2.exporter.global or
          global == server.xdg_foreign_v2.importer.global or
 diff --git a/river/XdgToplevel.zig b/river/XdgToplevel.zig
-index 1a69598..4c145c3 100644
+index 1a69598..5e4e666 100644
 --- a/river/XdgToplevel.zig
 +++ b/river/XdgToplevel.zig
-@@ -319,6 +319,11 @@ fn handleCommit(listener: *wl.Listener(*wlr.Surface), _: *wlr.Surface) void {
+@@ -140,6 +140,15 @@ pub fn configure(toplevel: *XdgToplevel) bool {
+         }
+     }
+ 
++    // A change of focus alone does not change the size, so do not freeze the
++    // screen until the window has drawn again. Sway does not wait for it either.
++    const wait = toplevel.configure_state != .idle or blk: {
++        const activated = scheduled.activated;
++        scheduled.activated = sent.activated;
++        defer scheduled.activated = activated;
++        break :blk toplevel.needsConfigure();
++    };
++
+     const wlr_toplevel = toplevel.wlr_toplevel;
+ 
+     _ = wlr_toplevel.setActivated(scheduled.activated);
+@@ -185,6 +194,8 @@ pub fn configure(toplevel: *XdgToplevel) bool {
+     toplevel.window.configure_scheduled.width = null;
+     toplevel.window.configure_scheduled.height = null;
+ 
++    if (!wait) return false;
++
+     toplevel.configure_state = .{
+         .inflight = configure_serial,
+     };
+@@ -319,6 +330,11 @@ fn handleCommit(listener: *wl.Listener(*wlr.Surface), _: *wlr.Surface) void {
          .max_height = @intCast(toplevel.wlr_toplevel.current.max_height),
      });
  

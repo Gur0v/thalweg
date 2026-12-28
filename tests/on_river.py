@@ -293,6 +293,21 @@ def special_dialog():
         wait(lambda: not Shot().rect(COLOURS["F"]), "the end of the dialog")
 
 
+def special_slow_app():
+    """A window that takes its time does not hold up the focus"""
+    run("open")
+    x, y, *_ = settle().rect(COLOURS["A"])
+    dialog = Dialog(os.path.join(runtime, env["WAYLAND_DISPLAY"]), 400, 200, COLOURS["F"] & 0xFF, False)
+    wait(lambda: Shot().rect(COLOURS["F"]), "the dialog")
+    settle()
+    dialog.stuck = True
+    before = open(log.name).read().count("timeout occurred")
+    for spot, focused in ((x + 6, y + 6), "A"), ((WIDTH // 2, HEIGHT // 2), "F"):
+        pointer.move(*spot)
+        wait(lambda: on_screen(settle())[focused][1] == LOOKS["FOCUSED"], f"focus on {focused}")
+    assert open(log.name).read().count("timeout occurred") == before, "river waited for the window"
+
+
 def special_request():
     """A workspace number sent to the socket goes there, nonsense does nothing"""
     run("open", "open")
@@ -349,7 +364,7 @@ exec echo $WAYLAND_DISPLAY >READY
 
 CASES = [
     "special_hang", "special_exit", "special_restart", "special_lock", "special_repeat", "special_short_lived",
-    "special_dialog", "special_request",
+    "special_dialog", "special_slow_app", "special_request",
     "open, open, open, focus left, move left, move down",
     "open, open, splitv, open, parent, move left, splith, open",
     "open, open, toggle, open, focus up, close, toggle",
@@ -411,13 +426,13 @@ try:
     if sys.argv[1] == "sway":
         config = os.path.join(runtime, "config")
         open(config, "w").write(SWAY.replace("READY", ready))
-        river = subprocess.Popen(["sway", "-c", config], env=env, stdout=log, stderr=log)
+        river = subprocess.Popen(["sway", "-c", config], env=env, stdout=log, stderr=log, start_new_session=True)
     else:
         river = subprocess.Popen(
             ["river", "-no-xwayland", "-log-level", "info", "-c",
              f"echo $WAYLAND_DISPLAY $$ >{ready}; while [ -S $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY ]; do {thalweg}; "
              "sleep 0.1; done"],
-            env=env, stdout=log, stderr=log)
+            env=env, stdout=log, stderr=log, start_new_session=True)
     env["WAYLAND_DISPLAY"] = wait(lambda: os.path.exists(ready) and open(ready).read().split(), "river")[0]
     state = os.path.join(runtime, "thalweg-" + env["WAYLAND_DISPLAY"])
     if sys.argv[1] != "sway":
@@ -441,8 +456,8 @@ except BaseException:
 finally:
     for child in children:
         child.kill()
-    if river:
-        river.terminate()
+    if river and river.poll() is None:
+        os.killpg(river.pid, signal.SIGTERM)  # sway can be a wrapper that does not take the real one along
         river.wait()
     if not failed:
         shutil.rmtree(runtime, ignore_errors=True)
