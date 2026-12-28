@@ -18,6 +18,18 @@ package Wl is
    function Connect return Object;
    --  Flush, wait up to Timeout milliseconds (-1: forever) and deliver events. Handler exceptions propagate.
    procedure Dispatch (Timeout : Integer := -1);
+
+   use type Interfaces.C.int, Interfaces.C.short;
+   --  struct pollfd
+   type Poll_Entry is record
+      Fd              : Interfaces.C.int := -1;
+      Events, Revents : Interfaces.C.short := 0;
+   end record with Convention => C;
+   type Poll_Array is array (Positive range <>) of aliased Poll_Entry with Convention => C;
+   Poll_In : constant := 1;
+   --  Also stop waiting when something happens on one of these
+   procedure Dispatch (Timeout : Integer; Extra : in out Poll_Array);
+
    procedure Disconnect;
 
    --  Everything below is for generated code
@@ -48,7 +60,6 @@ package Wl is
    procedure Set_Decoder (D : not null Decoder);
 
 private
-   use type Interfaces.C.int;
    type Object is new System.Address;
    Null_Object : constant Object := Object (System.Null_Address);
 

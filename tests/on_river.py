@@ -8,7 +8,7 @@ Every window is one flat colour, so a screenshot shows where each of them ended 
 Keys and mouse movements come from virtual devices.
 A case is a list of commands to compare with the tree, or a special_ function.
 """
-import concurrent.futures, os, re, shutil, signal, subprocess, sys, tempfile, time
+import concurrent.futures, os, re, shutil, signal, socket, subprocess, sys, tempfile, time
 
 from pointer import LEFT, RIGHT, Dialog, Pointer
 
@@ -288,6 +288,19 @@ def special_dialog():
     dialog.sock.close()
 
 
+def special_request():
+    """A workspace number sent to the socket goes there, nonsense does nothing"""
+    run("open", "open")
+    old = thalweg_pid()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as out:
+        for text in (b"", b"0", b"11", b"999999", b"-3", b"x", b"3"):
+            out.sendto(text, state + ".sock")
+    done.append("goto 3")
+    wait(lambda: state_lines()[0].startswith("3 "), "workspace 3")
+    run("open", "goto 1", "focus left")
+    assert thalweg_pid() == old, "thalweg restarted"
+
+
 def special_hang():
     """Stuck writing to a pipe nobody reads, thalweg has to kill itself"""
     run("open", "open")
@@ -331,7 +344,7 @@ exec echo $WAYLAND_DISPLAY >READY
 
 CASES = [
     "special_hang", "special_exit", "special_restart", "special_lock", "special_repeat", "special_short_lived",
-    "special_dialog",
+    "special_dialog", "special_request",
     "open, open, open, focus left, move left, move down",
     "open, open, splitv, open, parent, move left, splith, open",
     "open, open, toggle, open, focus up, close, toggle",

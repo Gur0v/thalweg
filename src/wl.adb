@@ -104,11 +104,12 @@ package body Wl is
    end Deliver;
 
    procedure Dispatch (Timeout : Integer := -1) is
-      type Poll_Entry is record
-         Fd              : int;
-         Events, Revents : short := 0;
-      end record with Convention => C;
-      Poll_In  : constant := 1;
+      Nothing : Poll_Array (1 .. 0);
+   begin
+      Dispatch (Timeout, Nothing);
+   end Dispatch;
+
+   procedure Dispatch (Timeout : Integer; Extra : in out Poll_Array) is
       Poll_Out : constant := 4;
       function poll (Entries : access Poll_Entry; Count : unsigned_long; Timeout : int) return int
         with Import, Convention => C;
@@ -119,16 +120,22 @@ package body Wl is
       Left     : unsigned with Unreferenced;
 
       Woken : Boolean;
-      P : aliased Poll_Entry := (Fd => wl_display_get_fd (Display), others => <>);
+      P     : Poll_Array (1 .. 1 + Extra'Length);
    begin
+      P (1).Fd := wl_display_get_fd (Display);
+      P (2 .. P'Last) := Extra;
+      for Item of P loop
+         Item.Revents := 0;
+      end loop;
       while wl_display_prepare_read (Display) /= 0 loop
          Deliver;
       end loop;
-      P.Events := (if wl_display_flush (Display) < 0 then Poll_In + Poll_Out else Poll_In);
+      P (1).Events := (if wl_display_flush (Display) < 0 then Poll_In + Poll_Out else Poll_In);
       Left := alarm (0);
-      Woken := poll (P'Access, 1, int (Timeout)) > 0;
+      Woken := poll (P (1)'Access, P'Length, int (Timeout)) > 0;
       Left := alarm (Patience);
-      if Woken then
+      Extra := P (2 .. P'Last);
+      if Woken and then P (1).Revents /= 0 then
          Check (wl_display_read_events (Display));
       else
          wl_display_cancel_read (Display);

@@ -2,12 +2,17 @@ with Ada.Calendar;          use Ada.Calendar;
 with Ada.Containers.Vectors;
 with Ada.Directories;
 with Ada.Environment_Variables;
+with Ada.Exceptions;
+with Ada.Streams;           use Ada.Streams;
 with Ada.Strings.Fixed;     use Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Text_IO;           use Ada.Text_IO;
 with Ada.Unchecked_Conversion;
 with Binds;                 use Binds;
+with GNAT.OS_Lib;
+with GNAT.Sockets;          use GNAT.Sockets;
 with Interfaces;            use Interfaces;
+with Interfaces.C;
 with Processes;
 with Proto;                 use Proto;
 with Settings;
@@ -16,7 +21,7 @@ with Wl;
 
 package body Wm is
 
-   use type Processes.Id;
+   use type Interfaces.C.int, Interfaces.C.short, Processes.Id;
 
    All_Edges : constant := River_Window_V1_Edges_Top + River_Window_V1_Edges_Bottom
      + River_Window_V1_Edges_Left + River_Window_V1_Edges_Right;
@@ -1135,6 +1140,46 @@ package body Wm is
       Render_Finish (Self);
    end On_Render_Start;
 
+   ------------------------------------------------------------- requests from other programs
+
+   Requests : Socket_Type := No_Socket;
+
+   procedure Listen is
+      Path    : constant String := State_File & ".sock";
+      Ignored : Boolean;
+   begin
+      GNAT.OS_Lib.Delete_File (Path, Ignored);
+      Create_Socket (Requests, Family_Unix, Socket_Datagram);
+      Set_Close_On_Exec (Requests, True, Ignored);
+      Bind_Socket (Requests, Unix_Socket_Address (Path));
+   exception
+      when X : Socket_Error =>
+         Log ("no requests from other programs: " & Ada.Exceptions.Exception_Message (X));
+         Requests := No_Socket;
+   end Listen;
+
+   --  The number of a workspace goes there, anything else is ignored
+   procedure Receive is
+      Data : Stream_Element_Array (1 .. 3);
+      Last : Stream_Element_Offset;
+      N    : Integer := 0;
+   begin
+      Receive_Socket (Requests, Data, Last);
+      for D of Data (1 .. Last) loop
+         if D not in 48 .. 57 then
+            return;
+         end if;
+         N := 10 * N + Integer (D - 48);
+      end loop;
+      if N in Integer (Workspace'First) .. Integer (Workspace'Last) and then not Locked then
+         Switch_To (S, Tree.Node (N));
+         Focus_Asked := True;
+         Dirty;
+      end if;
+   exception
+      when Socket_Error => null;
+   end Receive;
+
    ------------------------------------------------------------- main loop
 
    procedure Run is
@@ -1144,8 +1189,12 @@ package body Wm is
       Good     : Boolean;
       Started  : Boolean;
       Ignored  : Processes.Id with Unreferenced;
+      Watched  : Wl.Poll_Array (1 .. 1);
    begin
       Load;
+      Listen;
+      Watched (1) := (Fd => (if Requests = No_Socket then -1 else Interfaces.C.int (To_C (Requests))),
+                      Events => Wl.Poll_In, others => <>);
       Started := Restarted;
       Reset (S);
       S.Gap := Settings.Gap;
@@ -1170,7 +1219,10 @@ package body Wm is
          if Asking_To_Exit /= Processes.None then
             Wait := (if Wait < 0 then 100 else Integer'Min (Wait, 100));
          end if;
-         Wl.Dispatch (Wait);
+         Wl.Dispatch (Wait, Watched);
+         if Watched (1).Revents /= 0 then
+            Receive;
+         end if;
 
          if Ready then
             Save;
