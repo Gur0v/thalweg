@@ -107,6 +107,8 @@ def do(command):
     elif verb == "drag":
         x, y, *_ = settle().rect(COLOURS[rest[0]])
         with_mod(lambda: pointer.drag((x + 6, y + 6), (int(rest[1]), int(rest[2]))))
+    elif verb == "next":
+        key("alt", name="Tab")
     else:
         mods, name = {"parent": ((), "a"), "splith": ((), "b"), "splitv": ((), "v"), "toggle": ((), "e"),
                       "close": ((), "q"), "full": ((), "f"), "float": (("shift",), "space"), "layer": ((), "space"),
@@ -608,6 +610,7 @@ CASES = [
     "open, open, splitv, open, drag A 1440 1070, drag C 5 540",
     "open, open, open, full, focus left, full, full",
     "open, open, float, layer, layer, float",
+    "open, float, open, open, next, next, next, next",
     "open, open, open, stash, stash, show, show, show",
     "open, open, send 3, goto 3, open, goto 1, goto 3, move left",
     "open, float, open, open, focus left, drag B 1900 540",

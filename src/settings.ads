@@ -39,6 +39,7 @@ package Settings is
       (Super, Key ('f'), Fullscreen, others => <>),
       (Super + Shift, Key (' '), Toggle_Floating, others => <>),
       (Super, Key (' '), Focus_Layer, others => <>),
+      (Alt, Tab, Focus_Next, others => <>),
       (Super, Key ('a'), Focus_Parent, others => <>),
       (Super, Key ('b'), Split, Layout => Tree.Horizontal, others => <>),
       (Super, Key ('v'), Split, Layout => Tree.Vertical, others => <>),

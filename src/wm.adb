@@ -744,6 +744,7 @@ package body Wm is
          when Binds.Move => Move_Side (S, B.To);
          when Binds.Focus_Parent => Focus_Parent (S);
          when Binds.Focus_Layer => Focus_Other_Layer (S);
+         when Binds.Focus_Next => Focus_Next (S);
          when Binds.Split => Split_Focus (S, B.Layout);
          when Binds.Toggle_Split => Toggle_Layout (S);
          when Binds.Toggle_Floating => Toggle_Floating (S);

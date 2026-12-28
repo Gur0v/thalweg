@@ -49,8 +49,8 @@ exception
       Put_Line (Standard_Error, "Without a command: list windows as ID WORKSPACE KIND APP. KIND is");
       Put_Line (Standard_Error, "t(iled), f(loating) or s(cratchpad), WORKSPACE is 0 for a hidden one.");
       Put_Line (Standard_Error, "Commands: go-to N, send N, send ID N, focus SIDE, move SIDE, focus-parent,");
-      Put_Line (Standard_Error, "focus-layer, split horizontal|vertical, toggle-split, toggle-floating,");
-      Put_Line (Standard_Error, "fullscreen, close, stash, show-stashed, restart");
+      Put_Line (Standard_Error, "focus-layer, focus-next, split horizontal|vertical, toggle-split,");
+      Put_Line (Standard_Error, "toggle-floating, fullscreen, close, stash, show-stashed, restart");
       Set_Exit_Status (2);
    when Name_Error | Socket_Error =>
       Put_Line (Standard_Error, "thalwegmsg: thalweg is not running");

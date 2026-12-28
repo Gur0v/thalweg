@@ -135,6 +135,7 @@ procedure Tree_Test is
             end if;
          end loop;
       elsif Verb = "layer" then Focus_Other_Layer (S);
+      elsif Verb = "next" then Focus_Next (S);
       elsif Verb = "full" then Toggle_Fullscreen (S);
       elsif Verb = "stash" then To_Scratchpad (S);
       elsif Verb = "show" then Show_Scratchpad (S);
@@ -245,6 +246,23 @@ procedure Tree_Test is
       pragma Assert (Workspace_Of (S, S.Focus) = S.Current);
    end Check;
 
+   --  Focus_Next visits every window on the workspace once before it starts over
+   procedure Check_Round is
+      Before  : constant State := S;
+      Visited : array (Window) of Boolean := [others => False];
+   begin
+      if S.Nodes (S.Current).Full = None then
+         for N in Window loop
+            if S.Nodes (N).Used and then Workspace_Of (S, N) = S.Current then
+               Focus_Next (S);
+               pragma Assert (S.Focus in Window and then not Visited (S.Focus));
+               Visited (S.Focus) := True;
+            end if;
+         end loop;
+         S := Before;
+      end if;
+   end Check_Round;
+
    procedure Random_Commands (Count : Positive) is
       subtype Percent is Integer range 0 .. 99;
       package Numbers is new Ada.Numerics.Discrete_Random (Percent);
@@ -273,7 +291,8 @@ procedure Tree_Test is
                when 65 .. 68 => "splitv",
                when 69 .. 73 => "toggle",
                when 74 .. 77 => "float",
-               when 78 .. 79 => "layer",
+               when 78       => "layer",
+               when 79       => "next",
                when 80 .. 81 => "full",
                when 82 .. 84 => "stash",
                when 85 .. 87 => "show",
@@ -288,6 +307,9 @@ procedure Tree_Test is
             Run (To_String (Command));
          end if;
          begin
+            if Command = "next" then
+               Check_Round;
+            end if;
             Check;
          exception
             when others =>
@@ -332,6 +354,10 @@ begin
    Expect ("open, open, open, drag A 1910 540", "H[B C *A]");
    Expect ("open, open, drag A 480 540", "H[*A B]");
 
+   Expect ("open, open, splitv, open, open, focus left, next", "H[A V[*B C D]]");
+   Expect ("open, open, splitv, open, dialog, dialog, next", "H[*A V[B C]] +D +E");
+   Expect ("open, dialog, dialog, next, next, next", "H[A] +B +*C");
+   Expect ("open, open, full, next", "H[A *B]");
    Expect ("open, open, full, float", "H[A] +*B");
    pragma Assert (S.Nodes (S.Current).Full = S.Focus);  --  floating it does not end fullscreen
 

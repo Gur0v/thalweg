@@ -14,6 +14,7 @@ package Binds is
    subtype Keysym is Unsigned_32;
    function Key (C : Character) return Keysym is (Character'Pos (C));
    Escape                 : constant Keysym := 16#FF1B#;
+   Tab                    : constant Keysym := 16#FF09#;
    Return_Key             : constant Keysym := 16#FF0D#;
    Print                  : constant Keysym := 16#FF61#;
    Left_Arrow             : constant Keysym := 16#FF51#;
@@ -32,6 +33,7 @@ package Binds is
       Focus, Move,    --  To
       Focus_Parent,
       Focus_Layer,    --  between tiled and floating
+      Focus_Next,
       Split,          --  Layout
       Toggle_Split,
       Toggle_Floating,

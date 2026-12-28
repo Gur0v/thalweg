@@ -30,6 +30,7 @@ Without Nix, run `build.sh`. The comment at the top lists what it needs.
 | Super + Return | open a terminal (foot) |
 | Super + d | open the launcher (fuzzel) |
 | Super + arrows | move focus |
+| Alt + Tab | focus the next window on the workspace |
 | Super + Shift + arrows | move the window |
 | Super + 1 to 0 | go to a workspace |
 | Super + Shift + 1 to 0 | send the window to a workspace |

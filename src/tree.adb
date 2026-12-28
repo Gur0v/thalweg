@@ -537,6 +537,60 @@ package body Tree with SPARK_Mode is
       end if;
    end Focus_Other_Layer;
 
+   --  The first tiled window in N, or after it if N is a window
+   function Next_Tiled (S : State; N : Node) return Node is
+      Current : Node := N;
+      Enter   : Boolean := True;
+   begin
+      for I in 1 .. 2 * Max_Nodes loop
+         if Enter and then S.Nodes (Current).First (Tiled) /= None then
+            Current := S.Nodes (Current).First (Tiled);
+         elsif Current in None | Workspace then
+            return None;
+         else
+            Enter := S.Nodes (Current).Next /= None;
+            Current := (if Enter then S.Nodes (Current).Next else S.Nodes (Current).Parent);
+         end if;
+         if Enter and then Current in Window then
+            return Current;
+         end if;
+      end loop;
+      return None;
+   end Next_Tiled;
+
+   --  By index, because focus raises a floating window and that changes their order in the tree
+   function Next_Floating (S : State; After : Node) return Node is
+   begin
+      for N in Window loop
+         if N > After and then S.Nodes (N).Used
+           and then Workspace_Of (S, N) = S.Current and then Is_Floating (S, N)
+         then
+            return N;
+         end if;
+      end loop;
+      return None;
+   end Next_Floating;
+
+   procedure Focus_Next (S : in out State) is
+      Floats : constant Boolean := S.Focus not in Workspace and then Is_Floating (S, S.Focus);
+      Target : Node;
+   begin
+      if S.Nodes (S.Current).Full /= None then
+         return;
+      end if;
+      Target := (if Floats then None else Next_Tiled (S, S.Focus));
+      if Target = None then
+         Target := Next_Floating (S, (if Floats and then S.Focus in Window then S.Focus else None));
+      end if;
+      if Target = None then
+         Target := Next_Tiled (S, S.Current);
+      end if;
+      if Target = None then
+         Target := Next_Floating (S, None);
+      end if;
+      Focus_And_Raise (S, Target);
+   end Focus_Next;
+
    procedure Switch_To (S : in out State; W : Workspace) is
       Full : constant Node := S.Nodes (W).Full;
    begin

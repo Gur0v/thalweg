@@ -93,6 +93,7 @@ package Tree with SPARK_Mode is
    procedure Focus_Side (S : in out State; To : Direction);
    procedure Focus_Parent (S : in out State);
    procedure Focus_Other_Layer (S : in out State);
+   procedure Focus_Next (S : in out State);  --  around the workspace: tiled windows in order, then floating
    procedure Move_Side (S : in out State; To : Direction);
    procedure Split_Focus (S : in out State; Layout : Axis);
    procedure Toggle_Layout (S : in out State);
