@@ -80,6 +80,11 @@ stdenv.mkDerivation {
     ln -s ${checkedCore} $out/proofs
   '';
 
-  passthru = { inherit checkedCore; };
+  passthru = {
+    inherit checkedCore;
+    river = river.overrideAttrs (old: {
+      patches = (old.patches or [ ]) ++ [ ./river-ssd.patch ];
+    });
+  };
   meta.mainProgram = "thalweg";
 }

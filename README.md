@@ -26,6 +26,8 @@ river -c 'while [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; do thalweg; sleep 0.
 
 After a restart, windows go back to the workspace they were on.
 
+GTK apps draw their own title bar on plain river. `river-ssd.patch` stops that, and the Nix package has a patched river as `river`.
+
 ## Test
 
 Both tests run in their own headless session, so they won't touch yours.

@@ -1,0 +1,32 @@
+--- a/river/Server.zig
++++ b/river/Server.zig
+@@ -3,6 +3,9 @@
+ 
+ const Server = @This();
+ 
++extern fn wlr_server_decoration_manager_create(wl_server: *wl.Server) ?*anyopaque;
++extern fn wlr_server_decoration_manager_set_default_mode(manager: *anyopaque, mode: u32) void;
++
+ const build_options = @import("build_options");
+ const std = @import("std");
+ const assert = std.debug.assert;
+@@ -248,6 +251,11 @@
+     server.renderer.events.lost.add(&server.renderer_lost);
+     server.xdg_shell.events.new_toplevel.add(&server.new_xdg_toplevel);
+     server.xdg_decoration_manager.events.new_toplevel_decoration.add(&server.new_toplevel_decoration);
++    // GTK only leaves out its title bar if this older protocol is there and says "server" (2)
++    wlr_server_decoration_manager_set_default_mode(
++        wlr_server_decoration_manager_create(wl_server) orelse return error.OutOfMemory,
++        2,
++    );
+     server.xdg_activation.events.request_activate.add(&server.request_activate);
+     server.cursor_shape_manager.events.request_set_shape.add(&server.request_set_cursor_shape);
+     server.toplevel_capture_source_manager.events.new_request.add(&server.toplevel_capture_request);
+@@ -342,6 +350,7 @@
+     // advertise the global to clients and invoke this filter before returning
+     // the new global pointer.
+     if ((mem.orderZ(u8, global.getInterface().name, "wl_output") == .eq) or
++        (mem.orderZ(u8, global.getInterface().name, "org_kde_kwin_server_decoration_manager") == .eq) or
+         (mem.orderZ(u8, global.getInterface().name, "wl_seat") == .eq))
+     {
+         return true;
