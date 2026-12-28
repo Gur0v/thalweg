@@ -476,7 +476,7 @@ package body Wm is
       if Clients (I).Slot in Window then
          Set_Fullscreen (S, Clients (I).Slot, True);
       elsif Clients (I).Fresh then
-         Clients (I).Full := True;  --  before it was even placed
+         Clients (I).Full := True;  --  asked before it had a place
       end if;
    end On_Fullscreen_Requested;
 
@@ -512,10 +512,17 @@ package body Wm is
       Parent : constant Tree.Node := Slot_Of (C.Parent);
       Float  : Boolean;
    begin
-      C.Fresh := False;
       Recall (To_String (C.Id), Home, Kind);
       Float := C.Fixed_Size or else C.Parent /= River_Window_V1 (Wl.Null_Object)
         or else Starts_With_Any (C.App, Settings.Floating_Apps);
+      Use_Ssd (C.Win);
+      Set_Capabilities (C.Win, River_Window_V1_Capabilities_Fullscreen);
+      if Kind = ' ' and then not Float and then C.Width = 0 then
+         return;  --  GTK only tells a fixed size along with its first frame, so wait for that like sway
+      end if;
+      C.Fresh := False;
+      C.Told := False;
+
       if Kind /= ' ' then
          Float := Kind /= 't';
       elsif Parent /= None and then S.Nodes (S.Current).Full = Parent then
@@ -533,9 +540,6 @@ package body Wm is
          Set_Fullscreen (S, C.Slot, True);
       end if;
       C.Full := False;
-
-      Use_Ssd (C.Win);
-      Set_Capabilities (C.Win, River_Window_V1_Capabilities_Fullscreen);
    end Place_New;
 
    ------------------------------------------------------------- the seat
@@ -1007,7 +1011,7 @@ package body Wm is
          end if;
       end loop;
 
-      --  Said every time: river 0.5.2 crashes if the focused window goes away unmentioned
+      --  Repeat the focus every time: river 0.5.2 can crash if the focused window closes without it
       if Seat /= River_Seat_V1 (Wl.Null_Object) and then (Focus_Asked or else not Layer_Has_Focus) then
          if S.Focus in Window then
             for C of Clients loop
@@ -1100,7 +1104,12 @@ package body Wm is
    begin
       --  Tiled windows at the bottom, then the floating ones from back to front
       for C of Clients loop
-         if C.Slot = None then
+         if C.Fresh then
+            Hide (C.Win);
+            if C.Width > 0 then
+               Manage_Dirty (Self);
+            end if;
+         elsif C.Slot = None then
             Place_Top (C.Node);
          elsif not Visible (C.Slot) then
             Hide (C.Win);

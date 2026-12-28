@@ -5,12 +5,12 @@ usage: on_river.py THALWEG TREE_TEST [CASE...]
 needs river, foot, fuzzel, grim, wtype, wlr-randr, swaylock and sway on PATH
 
 Every window is one flat colour, so a screenshot shows where each of them ended up.
-Keys and mouse are virtual devices, as close to the real thing as a test gets.
+Keys and mouse movements come from virtual devices.
 A case is a list of commands to compare with the tree, or a special_ function.
 """
 import concurrent.futures, os, re, shutil, signal, subprocess, sys, tempfile, time
 
-from pointer import LEFT, RIGHT, Pointer
+from pointer import LEFT, RIGHT, Dialog, Pointer
 
 thalweg, tree_test = (os.path.abspath(a) for a in sys.argv[1:3])  # or "sway", see special_mouse
 WIDTH, HEIGHT = 1920, 1080
@@ -265,7 +265,7 @@ def special_repeat():
 
 
 def special_short_lived():
-    """River 0.5.2 takes the session down with a window that closes too early, if not looked after"""
+    """River 0.5.2 can crash when a window closes right after opening; thalweg has to prevent that"""
     run("open")
     for i in range(60):
         child = subprocess.Popen(["foot", "-c", "/dev/null", "true"], env=env, stdout=log, stderr=log)
@@ -276,8 +276,20 @@ def special_short_lived():
     run("open", "focus left")
 
 
+def special_dialog():
+    """A window of a fixed size floats in the middle, even if it only tells its size when it draws"""
+    run("open", "open")
+    before = on_screen(settle())
+    dialog = Dialog(os.path.join(runtime, env["WAYLAND_DISPLAY"]), 400, 200, COLOURS["F"] & 0xFF)
+    wait(lambda: Shot().rect(COLOURS["F"]), "the dialog")
+    after = on_screen(settle())
+    assert after.pop("F") == (((WIDTH - 400) // 2, (HEIGHT - 200) // 2, 400, 200), LOOKS["FOCUSED"]), after
+    assert after["A"] == before["A"], "the dialog moved another window"
+    dialog.sock.close()
+
+
 def special_hang():
-    """Stuck on a pipe nobody reads, thalweg has to give up by itself"""
+    """Stuck writing to a pipe nobody reads, thalweg has to kill itself"""
     run("open", "open")
     old = thalweg_pid()
     os.mkfifo(state + ".new")
@@ -290,7 +302,7 @@ def special_hang():
 
 
 def special_exit():
-    """One keyboard for each question: the prompt closes when a keyboard goes away"""
+    """Ask and answer in one wtype call: the prompt closes when its keyboard is unplugged"""
     run("open")
     ask = "-M logo -M shift -k e -m shift -m logo -s 1000".split()
     for answer in ("-k Escape", "-k Return", "no -s 300 -k Return"):
@@ -319,6 +331,7 @@ exec echo $WAYLAND_DISPLAY >READY
 
 CASES = [
     "special_hang", "special_exit", "special_restart", "special_lock", "special_repeat", "special_short_lived",
+    "special_dialog",
     "open, open, open, focus left, move left, move down",
     "open, open, splitv, open, parent, move left, splith, open",
     "open, open, toggle, open, focus up, close, toggle",
@@ -333,7 +346,7 @@ CASES = [
 
 
 def main():
-    """Every case on a river of its own, a few at a time"""
+    """Run each case on its own river, a few at a time"""
     shots = [tempfile.mkdtemp(prefix="shots-") for _ in range(2)]
     #  The slowest first
     jobs = [(thalweg, "special_mouse " + shots[0]), ("sway", "special_mouse " + shots[1])] + [(thalweg, c) for c in CASES]
