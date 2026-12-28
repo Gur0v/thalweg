@@ -1,5 +1,5 @@
 --  The window tree: workspaces, splits, floating windows and the scratchpad.
---  The rules are ported from sway. Nothing here knows about Wayland.
+--  The rules are ported from sway. This package does not depend on Wayland.
 --
 --  Nodes live in a fixed array and refer to each other by index. Node 0 means
 --  "none", so every link is a valid index and no lookup can go out of range.

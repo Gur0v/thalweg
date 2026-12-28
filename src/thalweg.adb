@@ -7,8 +7,8 @@ procedure Thalweg is
 begin
    Wm.Run;
 exception
-   --  Better to stop than to go on half broken: river keeps the windows open
-   --  and the loop that started thalweg starts it again.
+   --  Quit on any error. River keeps the windows open, and the loop around
+   --  thalweg starts it again.
    when X : others =>
       Put_Line (Standard_Error, "thalweg: " & Exception_Information (X));
       Ada.Command_Line.Set_Exit_Status (1);

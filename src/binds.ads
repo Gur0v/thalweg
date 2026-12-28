@@ -37,7 +37,7 @@ package Binds is
       Toggle_Floating,
       Stash, Show_Stashed,
       Go_To, Send_To,  --  Number
-      Restart,        --  leave; whatever started thalweg starts it again
+      Restart,        --  quit, and count on the loop around thalweg to start it again
       Exit_Session);  --  runs Command first if there is one, and exits if that succeeds
 
    type Text is access constant String;

@@ -112,8 +112,8 @@ package body Wl is
       Poll_Out : constant := 4;
       function poll (Entries : access Poll_Entry; Count : unsigned_long; Timeout : int) return int
         with Import, Convention => C;
-      --  River waits for its window manager without end, and all input with it.
-      --  So get killed, and started again, rather than hang.
+      --  River waits forever for a stuck window manager, and input stops until it
+      --  answers. The alarm kills thalweg so that it gets started again.
       function alarm (Seconds : unsigned) return unsigned with Import, Convention => C;
       Patience : constant := 5;
       Left     : unsigned with Unreferenced;

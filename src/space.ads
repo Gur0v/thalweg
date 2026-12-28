@@ -1,5 +1,5 @@
---  Dividing a row or column between windows. The postcondition is proven, so
---  tiles never overlap, never leave a hole and always fill the whole length.
+--  Dividing a row or column between windows. The postcondition is proven:
+--  tiles fill the whole length without holes or overlap.
 package Space with SPARK_Mode, Pure is
 
    subtype Length is Integer range 0 .. 32_767;

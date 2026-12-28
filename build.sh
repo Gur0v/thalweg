@@ -1,5 +1,6 @@
 #!/bin/sh
-# Generate the protocol bindings, then build. Needs gprbuild, GNAT and these paths.
+# Generate the protocol bindings, then build. Needs gprbuild, GNAT, libwayland-client and
+# these three paths, which package.nix shows how to find.
 set -e
 : "${RIVER_PROTOCOLS:?}" "${WAYLAND_PROTOCOLS:?}" "${WAYLAND_XML:?}"
 export OBJ="${OBJ:-$PWD/obj}"
