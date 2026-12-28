@@ -1,3 +1,150 @@
+diff --git a/river/Cursor.zig b/river/Cursor.zig
+index b8ccfb5..2739bf0 100644
+--- a/river/Cursor.zig
++++ b/river/Cursor.zig
+@@ -446,6 +446,9 @@ fn updateHovered(cursor: *Cursor) void {
+     }
+ 
+     if (cursor.seat.wm_scheduled.hovered != old) {
++        // The window manager must learn both at once, to know that the pointer moved there
++        cursor.seat.wm_scheduled.x = math.lossyCast(i32, cursor.wlr_cursor.x);
++        cursor.seat.wm_scheduled.y = math.lossyCast(i32, cursor.wlr_cursor.y);
+         server.wm.dirtyWindowing();
+     }
+ }
+@@ -674,28 +677,39 @@ fn passthrough(cursor: *Cursor, time: u32) void {
+     cursor.clearFocus();
+ }
+ 
++/// The pointer itself moves at once (river a48f8e8), only what the window
++/// manager gets to know waits for its turn.
++fn queuePosition(cursor: *Cursor) void {
++    cursor.seat.queueEvent(.{ .pointer_position = .{
++        .x = math.lossyCast(i32, cursor.wlr_cursor.x),
++        .y = math.lossyCast(i32, cursor.wlr_cursor.y),
++    } }) catch {};
++}
++
+ fn queueMotionRelative(listener: *wl.Listener(*wlr.Pointer.event.Motion), event: *wlr.Pointer.event.Motion) void {
+     const cursor: *Cursor = @fieldParentPtr("motion_relative", listener);
+     const device: *InputDevice = @ptrCast(@alignCast(event.device.data));
+-    cursor.seat.queueEvent(.{ .pointer_motion_relative = .{
++    cursor.processMotionRelative(&.{
+         .mapping = device.activeMapping(),
+         .time_msec = event.time_msec,
+         .delta_x = event.delta_x,
+         .delta_y = event.delta_y,
+         .unaccel_dx = event.unaccel_dx,
+         .unaccel_dy = event.unaccel_dy,
+-    } }) catch {};
++    });
++    cursor.queuePosition();
+ }
+ 
+ fn queueMotionAbsolute(listener: *wl.Listener(*wlr.Pointer.event.MotionAbsolute), event: *wlr.Pointer.event.MotionAbsolute) void {
+     const cursor: *Cursor = @fieldParentPtr("motion_absolute", listener);
+     const device: *InputDevice = @ptrCast(@alignCast(event.device.data));
+-    cursor.seat.queueEvent(.{ .pointer_motion_absolute = .{
++    cursor.processMotionAbsolute(&.{
+         .mapping = device.activeMapping(),
+         .time_msec = event.time_msec,
+         .x = event.x,
+         .y = event.y,
+-    } }) catch {};
++    });
++    cursor.queuePosition();
+ }
+ 
+ fn queueButton(listener: *wl.Listener(*wlr.Pointer.event.Button), event: *wlr.Pointer.event.Button) void {
+diff --git a/river/Seat.zig b/river/Seat.zig
+index 171a2d2..dcf073a 100644
+--- a/river/Seat.zig
++++ b/river/Seat.zig
+@@ -58,8 +58,7 @@ pub const Event = union(enum) {
+         keymap: *xkb.Keymap,
+     },
+ 
+-    pointer_motion_relative: PointerMotionRelative,
+-    pointer_motion_absolute: PointerMotionAbsolute,
++    pointer_position: struct { x: i32, y: i32 },
+     pointer_button: PointerButton,
+     pointer_axis: PointerAxis,
+     pointer_frame,
+@@ -257,6 +256,9 @@ wm_scheduled: struct {
+         shell_surface: *ShellSurface,
+     } = .none,
+     op_release: bool = false,
++    /// Position of the pointer
++    x: i32 = 0,
++    y: i32 = 0,
+ } = .{},
+ 
+ /// State sent to the wm in the latest manage sequence.
+@@ -419,8 +421,7 @@ pub fn destroy(seat: *Seat) void {
+                 data.keyboard.dropEvent();
+                 data.keymap.unref();
+             },
+-            .pointer_motion_relative,
+-            .pointer_motion_absolute,
++            .pointer_position,
+             .pointer_button,
+             .pointer_axis,
+             .pointer_frame,
+@@ -506,8 +507,10 @@ pub fn processEvents(seat: *Seat) void {
+             .keyboard_modifiers => |ev| ev.keyboard.processModifiers(ev.modifiers),
+             .keyboard_keymap => |ev| ev.keyboard.processKeymap(ev.keymap),
+ 
+-            .pointer_motion_relative => |ev| seat.cursor.processMotionRelative(&ev),
+-            .pointer_motion_absolute => |ev| seat.cursor.processMotionAbsolute(&ev),
++            .pointer_position => |ev| {
++                seat.wm_scheduled.x = ev.x;
++                seat.wm_scheduled.y = ev.y;
++            },
+             .pointer_button => |ev| seat.cursor.processButton(&ev),
+             .pointer_axis => |ev| seat.cursor.processAxis(&ev),
+             .pointer_frame => seat.wlr_seat.pointerNotifyFrame(),
+@@ -862,8 +865,8 @@ pub fn manageStart(seat: *Seat) void {
+         }
+ 
+         {
+-            const x = math.lossyCast(i32, seat.cursor.wlr_cursor.x);
+-            const y = math.lossyCast(i32, seat.cursor.wlr_cursor.y);
++            const x = seat.wm_scheduled.x;
++            const y = seat.wm_scheduled.y;
+             if (new or x != seat.wm_sent.x or y != seat.wm_sent.y) {
+                 if (seat_v1.getVersion() >= 2) {
+                     seat_v1.sendPointerPosition(x, y);
+@@ -888,9 +891,7 @@ pub fn manageStart(seat: *Seat) void {
+         }
+ 
+         if (seat.op) |*op| {
+-            const x: i32 = @intFromFloat(seat.cursor.wlr_cursor.x);
+-            const y: i32 = @intFromFloat(seat.cursor.wlr_cursor.y);
+-            seat_v1.sendOpDelta(x - op.start_x, y - op.start_y);
++            seat_v1.sendOpDelta(seat.wm_scheduled.x - op.start_x, seat.wm_scheduled.y - op.start_y);
+ 
+             if (seat.wm_scheduled.op_release and !op.sent_release) {
+                 seat_v1.sendOpRelease();
+@@ -1138,6 +1139,8 @@ pub fn manageFinish(seat: *Seat) void {
+     if (seat.wm_requested.pointer_warp) |target| {
+         seat.wm_requested.pointer_warp = null;
+         seat.cursor.wlr_cursor.warpClosest(null, @floatFromInt(target.x), @floatFromInt(target.y));
++        seat.wm_scheduled.x = target.x;
++        seat.wm_scheduled.y = target.y;
+         seat.cursor.updateState();
+     }
+ 
+@@ -1146,8 +1149,8 @@ pub fn manageFinish(seat: *Seat) void {
+         .start_pointer => if (seat.op == null) {
+             log.debug("start seat op pointer", .{});
+             seat.op = .{
+-                .start_x = @intFromFloat(seat.cursor.wlr_cursor.x),
+-                .start_y = @intFromFloat(seat.cursor.wlr_cursor.y),
++                .start_x = seat.wm_scheduled.x,
++                .start_y = seat.wm_scheduled.y,
+             };
+             seat.cursor.opStartPointer();
+         },
 diff --git a/river/Server.zig b/river/Server.zig
 index 1c08f2a..63ec32c 100644
 --- a/river/Server.zig
@@ -68,36 +215,95 @@ index 1c08f2a..63ec32c 100644
          global == server.xdg_activation.global or
          global == server.xdg_foreign_v2.exporter.global or
          global == server.xdg_foreign_v2.importer.global or
+diff --git a/river/Window.zig b/river/Window.zig
+index c82dea9..4f1d8d0 100644
+--- a/river/Window.zig
++++ b/river/Window.zig
+@@ -952,8 +952,19 @@ pub fn renderFinish(window: *Window) void {
+     // scale events for a temporary state that will never be rendered.
+     //
+     // TODO(wlroots) provide a way to batch changes to the scene graph.
+-    window.tree.node.setEnabled(false);
+-    window.popup_tree.node.setEnabled(false);
++    //
++    // Not for windows that stay as they are: this repaints all of the window.
++    const x, const y = if (window.wm_requested.fullscreen) |output|
++        .{ output.sent.x, output.sent.y }
++    else
++        .{ requested.x, requested.y };
++    if (window.box.x != x or window.box.y != y or
++        window.box.width != window.rendering_sent.width or
++        window.box.height != window.rendering_sent.height)
++    {
++        window.tree.node.setEnabled(false);
++        window.popup_tree.node.setEnabled(false);
++    }
+ 
+     window.box.width = window.rendering_sent.width;
+     window.box.height = window.rendering_sent.height;
 diff --git a/river/XdgToplevel.zig b/river/XdgToplevel.zig
-index 1a69598..5e4e666 100644
+index 1a69598..635c9a4 100644
 --- a/river/XdgToplevel.zig
 +++ b/river/XdgToplevel.zig
-@@ -140,6 +140,15 @@ pub fn configure(toplevel: *XdgToplevel) bool {
-         }
+@@ -116,29 +116,25 @@ pub fn configure(toplevel: *XdgToplevel) bool {
      }
  
+     defer switch (toplevel.configure_state) {
+-        .idle, .inflight, .acked => {},
+-        .timed_out, .timed_out_acked, .committed => unreachable,
++        .idle, .inflight, .timed_out, .timed_out_acked => {},
++        .acked, .committed => unreachable,
+     };
+ 
+     const scheduled = &toplevel.window.configure_scheduled;
+     const sent = &toplevel.window.configure_sent;
+ 
+-    if (!toplevel.needsConfigure()) {
+-        // If no new configure is required, continue to track a timed out configure
+-        // from the previous transaction if any.
+-        switch (toplevel.configure_state) {
+-            .idle => return false,
+-            .timed_out => |serial| {
+-                toplevel.configure_state = .{ .inflight = serial };
+-                return true;
+-            },
+-            .timed_out_acked => {
+-                toplevel.configure_state = .acked;
+-                return true;
+-            },
+-            .inflight, .acked, .committed => unreachable,
+-        }
+-    }
++    // A window that was too slow once is not waited for again until its size
++    // changes, or one hanging app would slow down everything else.
++    if (!toplevel.needsConfigure()) return false;
++
 +    // A change of focus alone does not change the size, so do not freeze the
 +    // screen until the window has drawn again. Sway does not wait for it either.
-+    const wait = toplevel.configure_state != .idle or blk: {
++    const wait = blk: {
 +        const activated = scheduled.activated;
 +        scheduled.activated = sent.activated;
 +        defer scheduled.activated = activated;
 +        break :blk toplevel.needsConfigure();
 +    };
-+
+ 
      const wlr_toplevel = toplevel.wlr_toplevel;
  
-     _ = wlr_toplevel.setActivated(scheduled.activated);
-@@ -185,6 +194,8 @@ pub fn configure(toplevel: *XdgToplevel) bool {
+@@ -185,6 +181,13 @@ pub fn configure(toplevel: *XdgToplevel) bool {
      toplevel.window.configure_scheduled.width = null;
      toplevel.window.configure_scheduled.height = null;
  
-+    if (!wait) return false;
++    if (!wait) {
++        if (toplevel.configure_state != .idle) {
++            toplevel.configure_state = .{ .timed_out = configure_serial };
++        }
++        return false;
++    }
 +
      toplevel.configure_state = .{
          .inflight = configure_serial,
      };
-@@ -319,6 +330,11 @@ fn handleCommit(listener: *wl.Listener(*wlr.Surface), _: *wlr.Surface) void {
+@@ -319,6 +322,11 @@ fn handleCommit(listener: *wl.Listener(*wlr.Surface), _: *wlr.Surface) void {
          .max_height = @intCast(toplevel.wlr_toplevel.current.max_height),
      });
  
