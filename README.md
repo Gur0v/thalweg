@@ -1,40 +1,72 @@
 # thalweg
 
-A window manager for the [river](https://codeberg.org/river/river) Wayland compositor that behaves like sway, minus the tabs, stacking and bar. It's written in Ada, for one user with one screen.
+A tiling window manager for the [river](https://codeberg.org/river/river) Wayland compositor, written in Ada. If you know sway, you already know how it works. It has no tabs or stacking.
 
-- Splits, floating windows, the scratchpad and workspaces follow sway's rules. So does dragging a tiled window, including the see-through rectangle that shows where it will land.
-- The layout core (`src/space`, `src/tree`) is written in SPARK, the provable subset of Ada. The proofs cover two things: the core has no runtime errors, and tiles fill their row without holes or overlap.
-- There is no config file. Settings are compiled in from `src/settings.ads`.
+You split windows by hand, float them, spread them over ten workspaces or hide them in a scratchpad. You can also drag a tiled window with the mouse, and a see-through rectangle shows where it will land.
 
-## Build
+## Try it
 
 ```sh
-nix-build -E '(import <nixpkgs> { }).callPackage ./package.nix { }'
+nix-build -E '(import <nixpkgs> { }).callPackage ./package.nix { }' -A river -A out
 ```
 
-This also runs the layout tests and the proofs. To use your own settings, pass the text of your `settings.ads` as `settings`.
-
-Without Nix, run `build.sh`. The comment at the top lists what it needs.
-
-## Run
-
-Run thalweg in a loop, because Super+Shift+c restarts it by quitting:
+Then, from a TTY:
 
 ```sh
+PATH=$PWD/result/bin:$PWD/result-2/bin:$PATH
 river -c 'while [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; do thalweg; sleep 0.2; done'
 ```
 
-After a restart, windows go back to the workspace they were on.
+The loop starts thalweg again when you restart it. Your windows stay open and keep their workspaces.
 
-GTK apps draw their own title bar on plain river. `river-ssd.patch` stops that, and the Nix package has a patched river as `river`.
+This builds river with a small patch, `river-ssd.patch`. It stops GTK apps from drawing their own title bars, and a slow app no longer holds up a focus change. Plain river works too.
 
-## Test
+Without Nix, run `build.sh`. The comment at the top lists what it needs.
 
-Both tests run in their own headless session, so they won't touch yours.
+## Keys
+
+| Keys | Action |
+| --- | --- |
+| Super + Return | open a terminal (foot) |
+| Super + d | open the launcher (fuzzel) |
+| Super + arrows | move focus |
+| Super + Shift + arrows | move the window |
+| Super + 1 to 0 | go to a workspace |
+| Super + Shift + 1 to 0 | send the window to a workspace |
+| Super + b, Super + v | put the next window beside or below |
+| Super + e | switch between beside and below |
+| Super + a | focus the parent |
+| Super + f | fullscreen |
+| Super + q | close |
+| Super + Shift + Space | float or tile the window |
+| Super + Space | move focus between floating and tiled windows |
+| Super + Shift + - | hide the window in the scratchpad |
+| Super + - | show the scratchpad |
+| Super + left drag | move a window |
+| Super + right drag | resize a window |
+| Super + Escape | lock the screen (swaylock) |
+| Super + Shift + c | restart thalweg |
+| Super + Shift + e | end the session |
+
+## Settings
+
+There is no config file. Edit `src/settings.ads` and rebuild, or pass your own version of its text to `package.nix` as `settings`.
+
+## Limits
+
+thalweg is made for one screen. It has no touch gestures and no bar of its own.
+
+## Development
+
+The layout code is written in SPARK, the provable subset of Ada. The Nix build proves that it has no runtime errors and that tiles fill their row without holes or overlap.
+
+Two tests compare thalweg with sway. They run in their own headless sessions, so they won't touch yours.
 
 ```sh
-tests/on_river.py obj/thalweg obj/core/tree_test   # thalweg on river; mouse screenshots must match sway's
-tests/like_sway.py obj/core/tree_test              # random commands, same layout as sway
+tests/on_river.py obj/thalweg obj/core/tree_test   # mouse screenshots must match sway's
+tests/like_sway.py obj/core/tree_test              # random commands must give sway's layout
 ```
 
-The layout rules are ported from [sway](https://github.com/swaywm/sway), copyright Drew DeVault and contributors, under the MIT licence in `LICENSE.sway`.
+## Licence
+
+See `LICENSE`. The layout rules are ported from [sway](https://github.com/swaywm/sway), copyright Drew DeVault and contributors, under the MIT licence in `LICENSE.sway`.
