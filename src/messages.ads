@@ -5,9 +5,9 @@ with Binds;
 
 package Messages is
 
-   --  One line per window: identifier, workspace, kind and app. The first line is the
-   --  workspace in view and the process that started thalweg, which stays the
-   --  same through restarts but not from one session to the next.
+   --  One line per window, the one with focus first: identifier, workspace, kind and app.
+   --  The first line of the file is the workspace in view and the process that started
+   --  thalweg, which stays the same through restarts but not from one session to the next.
    State_File : constant String :=
      Ada.Environment_Variables.Value ("XDG_RUNTIME_DIR", "/tmp") & "/thalweg-"
      & Ada.Environment_Variables.Value ("WAYLAND_DISPLAY", "none");

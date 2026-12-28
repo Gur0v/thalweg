@@ -763,6 +763,8 @@ package body Tree with SPARK_Mode is
       end if;
       if On = S.Current and then S.Nodes (On).Full = None then
          Set_Focus (S, N);
+      elsif On /= S.Current then
+         Touch (S, N);  --  so that the next one goes beside it
       end if;
    end Add;
 
@@ -961,6 +963,9 @@ package body Tree with SPARK_Mode is
          Touch (S, N);
          Touch (S, S.Current);
          Touch (S, S.Focus);
+      end if;
+      if Full and then W = S.Current then
+         Set_Focus (S, N);  --  it hides all the others
       end if;
       Reap (S, Parent);
    end Send;

@@ -1,4 +1,4 @@
-"""A virtual mouse and a dialog for tests, in the few Wayland messages they need."""
+"""A virtual mouse and windows for tests, in the few Wayland messages they need."""
 import os, socket, struct, threading
 
 LEFT, RIGHT = 0x110, 0x111
@@ -77,6 +77,53 @@ class Dialog(Client):
                 self.send(13, 2, self.size)  # set_destination
                 self.send(9, 1, struct.pack("=III", 12, 0, 0))  # attach
                 self.send(9, 6)
+
+
+class App(Client):
+    """A window that takes any size it gets, counts the keys it gets, and with drag starts a drag and drop on a click"""
+    def __init__(self, path, grey, draws=True, drag=False):
+        super().__init__(path, "wl_compositor", "xdg_wm_base", "wp_single_pixel_buffer_manager_v1", "wp_viewporter",
+                         "wl_seat", "wl_data_device_manager")
+        self.draws, self.drag, self.keys, self.size = draws, drag, 0, (400, 200)
+        self.send(4, 0, struct.pack("=I", 10))  # create_surface
+        self.send(5, 2, struct.pack("=II", 11, 10))  # get_xdg_surface
+        self.send(11, 1, struct.pack("=I", 12))  # get_toplevel
+        self.send(6, 1, struct.pack("=IIIII", 13, *[grey * 0x01010101] * 3, 0xFFFFFFFF))  # create_u32_rgba_buffer
+        self.send(7, 1, struct.pack("=II", 14, 10))  # get_viewport
+        self.send(8, 0, struct.pack("=I", 15))  # get_pointer
+        self.send(8, 1, struct.pack("=I", 16))  # get_keyboard
+        self.send(9, 1, struct.pack("=II", 17, 8))  # get_data_device
+        self.send(12, 3, struct.pack("=I4s", 4, b"app"))  # set_app_id
+        if not draws:  # as a dialog, which thalweg gives a place before its first frame
+            self.send(12, 7, struct.pack("=II", *self.size))  # set_max_size
+            self.send(12, 8, struct.pack("=II", *self.size))  # set_min_size
+        self.send(10, 6)  # commit
+        threading.Thread(target=self.loop, daemon=True).start()
+
+    def full(self, on):
+        self.send(12, 11, struct.pack("=I", 0)) if on else self.send(12, 12)
+
+    def close(self):
+        self.sock.shutdown(socket.SHUT_RDWR)
+
+    def loop(self):
+        try:
+            for target, opcode, data in self.events():
+                if (target, opcode) == (12, 0):  # configure
+                    self.size = max(struct.unpack("=II", data[:8]), (1, 1))
+                elif (target, opcode) == (11, 0) and self.draws:  # configure
+                    self.send(11, 4, data)  # ack_configure
+                    self.send(14, 2, struct.pack("=II", *self.size))  # set_destination
+                    self.send(10, 1, struct.pack("=III", 13, 0, 0))  # attach
+                    self.send(10, 6)
+                elif (target, opcode) == (15, 3) and self.drag:  # button
+                    serial, _, _, down = struct.unpack("=IIII", data)
+                    if down:
+                        self.send(17, 0, struct.pack("=IIII", 0, 10, 0, serial))  # start_drag
+                elif (target, opcode) == (16, 3):  # key
+                    self.keys += 1
+        except (RuntimeError, OSError):
+            pass  # closed
 
 
 class Pointer(Client):

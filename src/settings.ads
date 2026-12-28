@@ -34,7 +34,7 @@ package Settings is
    Keys : constant List :=
      List'([(Super, Return_Key, Run, new String'("foot"), others => <>),
       (Super, Key ('d'), Run, new String'("fuzzel"), others => <>),
-      (Super, Escape, Run, new String'("swaylock"), others => <>),
+      (Super, Escape, Run, new String'("swaylock"), Locked => True, others => <>),
       (Super, Key ('q'), Close, others => <>),
       (Super, Key ('f'), Fullscreen, others => <>),
       (Super + Shift, Key (' '), Toggle_Floating, others => <>),

@@ -8,9 +8,9 @@ Every window is one flat colour, so a screenshot shows where each of them ended 
 Keys and mouse movements come from virtual devices.
 A case is a list of commands to compare with the tree, or a special_ function.
 """
-import concurrent.futures, os, re, shutil, signal, socket, subprocess, sys, tempfile, time
+import concurrent.futures, os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, time
 
-from pointer import LEFT, RIGHT, Dialog, Pointer
+from pointer import LEFT, RIGHT, App, Client, Dialog, Pointer
 
 thalweg, tree_test = (os.path.abspath(a) for a in sys.argv[1:3])  # or "sway", see special_mouse
 WIDTH, HEIGHT = 1920, 1080
@@ -229,6 +229,161 @@ def replaced(old):
     wait(lambda: thalweg_pid() not in (0, old), "a new thalweg")
 
 
+def display():
+    return os.path.join(runtime, env["WAYLAND_DISPLAY"])
+
+
+def keep_keyboard():
+    """An App may only ask for a keyboard if there is one"""
+    start("wtype", "-s", "60000")
+    time.sleep(0.3)
+
+
+def apps(**first):
+    """Two windows side by side, A and B"""
+    keep_keyboard()
+    found = []
+    for name, options in ("A", first), ("B", {}):
+        found.append(App(display(), COLOURS[name] & 0xFF, **options))
+        wait(lambda: Shot().rect(COLOURS[name]), f"window {name}")
+    settle()
+    return found
+
+
+def typed(*windows):
+    """The keys that each of them gets when one is typed"""
+    before = [w.keys for w in windows]
+    key(name="a")
+    time.sleep(0.3)
+    return [w.keys - n for w, n in zip(windows, before)]
+
+
+def without_thalweg(action):
+    """River has to survive on its own until the next thalweg is there"""
+    os.kill(shell_pid(), signal.SIGSTOP)
+    os.kill(thalweg_pid(), signal.SIGKILL)
+    time.sleep(0.2)
+    action()
+    time.sleep(0.2)
+    os.kill(shell_pid(), signal.SIGCONT)
+    settle()
+    assert river.poll() is None, "river died"
+
+
+def screen(state):
+    subprocess.run(["wlr-randr", "--output", "HEADLESS-1", state], env=env, check=True)
+
+
+def special_drag_and_drop():
+    """The keyboard follows a drop to another window, and survives other buttons during the drag"""
+    a, b = apps(drag=True)
+    for other_button in False, True:
+        pointer.move(300, 300)
+        pointer.button(LEFT, True)
+        time.sleep(0.2)
+        pointer.move(500, 500)
+        if other_button:
+            with_mod(lambda: pointer.button(RIGHT, True))
+        pointer.move(1500, 500)
+        pointer.button(LEFT, False)
+        if other_button:
+            pointer.button(RIGHT, False)
+        time.sleep(0.3)
+        assert on_screen(settle())["B"][1] == LOOKS["FOCUSED"]
+        got = typed(a, b)
+        assert got[0] == 0 and got[1] > 0, f"keys after a drop on B: {got}"
+
+
+def special_undrawn():
+    """A window that never draws can go away at any time, and is not offered for screen sharing afterwards"""
+    keep_keyboard()
+    open_window("A")
+    for _ in range(3):
+        ghost = App(display(), 0, draws=False)
+        time.sleep(0.2)
+        ghost.close()
+        time.sleep(0.1)
+    viewer = Client(display(), "ext_foreign_toplevel_list_v1")
+    viewer.send(1, 0, struct.pack("=I", 5))  # sync
+    listed = 0
+    for target, opcode, _ in viewer.events():
+        if target == 5:
+            break
+        listed += (target, opcode) == (4, 0)
+    assert listed == 1, f"{listed} windows listed"
+    ghost = App(display(), 0, draws=False)
+    wait(lambda: len(state_lines()) == 3, "thalweg to know the window")
+    without_thalweg(ghost.close)
+    open_window("B")
+
+
+def special_stall():
+    """River forgets no key while the mouse moves and thalweg takes its time"""
+    a, b = apps()
+    pointer.move(300, 300)
+    settle()
+    old = thalweg_pid()
+    os.kill(old, signal.SIGSTOP)
+    pointer.move(1500, 300)
+    for i in range(3000):
+        pointer.move(300 + i % 50, 300)
+    os.kill(old, signal.SIGCONT)
+    settle()
+    assert "dropping" not in open(log.name).read(), "river dropped events"
+
+
+def special_screen_off():
+    """Apps can leave fullscreen and thalweg can start while there is no screen"""
+    a, b = apps()
+    before = on_screen(settle())
+    b.full(True)
+    wait(lambda: set(on_screen(settle())) == {"B"}, "B in fullscreen")
+    screen("--off")
+    time.sleep(0.3)
+    b.full(False)
+    time.sleep(0.3)
+    screen("--on")
+    wait(lambda: on_screen(settle()) == before, "B back in its place")
+    key("logo", "shift", name="space")
+    before = wait(lambda: on_screen(settle()) if state_lines()[1].split()[2] == "f" else None, "B floating")
+    screen("--off")
+    time.sleep(0.3)
+    old = thalweg_pid()
+    os.kill(old, signal.SIGKILL)
+    replaced(old)
+    time.sleep(0.3)
+    screen("--on")
+    wait(lambda: on_screen(settle())["B"][0][2:] == before["B"][0][2:], "B in its size")
+
+
+def special_disk_full():
+    """Thalweg goes on without saving where the windows are, and saves them once it can"""
+    run("open")
+    old = thalweg_pid()
+    os.symlink("/dev/full", state + ".new")
+    run("goto 2")
+    time.sleep(0.5)
+    assert thalweg_pid() == old, "thalweg restarted"
+    os.unlink(state + ".new")
+    run("goto 3")
+    wait(lambda: state_lines()[0].startswith("3 "), "workspace 3 to be saved")
+
+
+def special_restart_order():
+    """A restart keeps the order of tiled windows in every workspace, and the focus"""
+    run("goto 3", "open", "open", "open", "open", "goto 1", "open", "open", "focus left")
+    for workspace in "1", "3":
+        run("goto " + workspace)
+        before = on_screen(settle())
+        if workspace == "3":
+            run("goto 2")
+        old = thalweg_pid()
+        os.kill(old, signal.SIGKILL)
+        replaced(old)
+        key("logo", name=workspace)
+        wait(lambda: on_screen(settle()) == before, f"the same picture\n{before}\n{on_screen(settle())}")
+
+
 def special_restart():
     run("open", "open", "float", "open", "open", "stash", "send 3", "goto 3", "open", "goto 1", "focus left")
     settle()
@@ -264,6 +419,14 @@ def special_lock():
     pointer.move(WIDTH - 1, HEIGHT - 1)
     run("focus left", "focus right", "close")
 
+    #  The lock key replaces a locker that crashed, by one in its default grey
+    lock = start("swaylock", "-c", "123456")
+    wait(lambda: Shot().at(5, 5) == 0x123456, "the lock screen")
+    lock.kill()
+    wait(lambda: Shot().at(5, 5) != 0x123456, "the crash")
+    key("logo", name="Escape")
+    wait(lambda: Shot().at(5, 5) == 0xA3A3A3, "another lock screen")
+
 
 def special_repeat():
     run("open", "open", "open", "open", "focus right")
@@ -290,7 +453,7 @@ def special_dialog():
     run("open", "open")
     before = on_screen(settle())
     for own_frame in False, True:
-        dialog = Dialog(os.path.join(runtime, env["WAYLAND_DISPLAY"]), 400, 200, COLOURS["F"] & 0xFF, own_frame)
+        dialog = Dialog(display(), 400, 200, COLOURS["F"] & 0xFF, own_frame)
         wait(lambda: Shot().rect(COLOURS["F"]), "the dialog")
         after = on_screen(settle())
         rect, look = after.pop("F")
@@ -305,7 +468,7 @@ def special_slow_app():
     """A window that takes its time does not hold up the focus"""
     run("open")
     x, y, *_ = settle().rect(COLOURS["A"])
-    dialog = Dialog(os.path.join(runtime, env["WAYLAND_DISPLAY"]), 400, 200, COLOURS["F"] & 0xFF, False)
+    dialog = Dialog(display(), 400, 200, COLOURS["F"] & 0xFF, False)
     wait(lambda: Shot().rect(COLOURS["F"]), "the dialog")
     settle()
     dialog.stuck = True
@@ -330,7 +493,7 @@ def special_slow_app():
 def special_stubborn_app():
     """A floating window that keeps its size is not cropped or moved by dragging its corners"""
     run("open")
-    Dialog(os.path.join(runtime, env["WAYLAND_DISPLAY"]), 400, 200, COLOURS["F"] & 0xFF, False)
+    Dialog(display(), 400, 200, COLOURS["F"] & 0xFF, False)
     x, y, w, h = place = wait(lambda: Shot().rect(COLOURS["F"]), "the dialog")
     for start, by in ((x + w - 5, y + h - 5), -90), ((x + 5, y + 5), 90):
         with_mod(lambda: pointer.drag(start, (start[0] + by, start[1] + by), RIGHT))
@@ -384,6 +547,11 @@ def special_request():
     done.extend(["goto 4", "float"])
     run("open", "goto 1", "goto 4", "focus left")
     assert thalweg_pid() == old, "thalweg restarted"
+    assert os.sched_getscheduler(old) & os.SCHED_RESET_ON_FORK, "programs inherit thalweg's priority"
+    second = subprocess.run([thalweg], env=env, capture_output=True, timeout=4)
+    assert second.returncode, "two at once"
+    tell("5")
+    wait(lambda: state_lines()[0].startswith("5 "), "commands after starting another thalweg")
 
 
 def special_hang():
@@ -430,6 +598,8 @@ exec echo $WAYLAND_DISPLAY >READY
 CASES = [
     "special_hang", "special_exit", "special_restart", "special_lock", "special_repeat", "special_short_lived",
     "special_dialog", "special_slow_app", "special_stubborn_app", "special_request",
+    "special_drag_and_drop", "special_undrawn", "special_stall", "special_screen_off", "special_disk_full",
+    "special_restart_order",
     "open, open, open, focus left, move left, move down",
     "open, open, splitv, open, parent, move left, splith, open",
     "open, open, toggle, open, focus up, close, toggle",

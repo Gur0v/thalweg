@@ -327,6 +327,7 @@ begin
    Expect ("open, open, splitv, open, send A 2, send B 2", "H[V[*C]]");
    Expect ("open, open, splitv, open, send A 2, send B 2, goto 2", "H[A *B]");
    Expect ("open, open, stash, send B 2, goto 2", "H[] +*B");
+   Expect ("open, goto 2, open, full, goto 1, send B 1, close", "H[*A]");
    Expect ("open, open, drag A 1440 540", "H[B *A]");
    Expect ("open, open, open, drag A 1910 540", "H[B C *A]");
    Expect ("open, open, drag A 480 540", "H[*A B]");

@@ -126,6 +126,11 @@ package body Wm is
    function Parent_Process return Interfaces.C.int
      with Import, Convention => C, External_Name => "getppid";
 
+   Reset_On_Fork : constant := 16#4000_0000#;  --  with the ordinary scheduler
+   function Set_Scheduler
+     (Pid, Policy : Interfaces.C.int; Priority : not null access constant Interfaces.C.int) return Interfaces.C.int
+     with Import, Convention => C, External_Name => "sched_setscheduler";
+
    function Start (Command : String) return GNAT.OS_Lib.Process_Id is
       Dash_C : aliased String := "-c";
       Text   : aliased String := Command;
@@ -167,26 +172,38 @@ package body Wm is
    procedure Save is
       Now     : Unbounded_String :=
         To_Unbounded_String (Number (S.Current) & " " & Parent_Process'Image & ASCII.LF);
-      F       : File_Type;
-      Ignored : Boolean;
+      Rest    : Unbounded_String;
    begin
       for C of Clients loop
          if C.Slot /= None then
             declare
                Root : constant Tree.Node := Root_Of (S, C.Slot);
+               Line : constant Unbounded_String :=
+                 C.Id & " " & Number (Workspace_Of (S, C.Slot))
+                 & (if S.Nodes (Root).Scratch then " s " elsif S.Nodes (Root).On = Floating then " f "
+                    else " t ") & C.App & ASCII.LF;
             begin
-               Append (Now, C.Id & " " & Number (Workspace_Of (S, C.Slot))
-                       & (if S.Nodes (Root).Scratch then " s " elsif S.Nodes (Root).On = Floating then " f "
-                          else " t ") & C.App & ASCII.LF);
+               Rest := (if C.Slot = S.Focus then Line & Rest else Rest & Line);
             end;
          end if;
       end loop;
+      Append (Now, Rest);
       if Now /= Written then
          Written := Now;
-         Create (F, Out_File, State_File & ".new");
-         Put (F, Slice (Now, 1, Length (Now) - 1));  --  closing the file ends the last line
-         Close (F);
-         GNAT.OS_Lib.Rename_File (State_File & ".new", State_File, Ignored);
+         declare
+            use GNAT.OS_Lib;
+            Text : constant String := To_String (Now);
+            F    : constant File_Descriptor := Create_File (State_File & ".new", Binary);
+            Good : Boolean := Write (F, Text'Address, Text'Length) = Text'Length;
+         begin
+            Close (F);
+            if Good then
+               Rename_File (State_File & ".new", State_File, Good);
+            end if;
+            if not Good then
+               Log ("cannot save where the windows are");
+            end if;
+         end;
       end if;
    end Save;
 
@@ -463,6 +480,14 @@ package body Wm is
       Outer_Width  : constant Natural := Natural'Min (32_767, Length_Of (Width) + 2 * Settings.Border);
       Outer_Height : constant Natural := Natural'Min (32_767, Length_Of (Height) + 2 * Settings.Border);
    begin
+      --  An X11 window can resize itself, so put it back
+      if C.Tiled and then not C.Full
+        and then C.Width = C.Asked.Width and then C.Height = C.Asked.Height
+        and then (Length_Of (Width) /= C.Width or else Length_Of (Height) /= C.Height)
+      then
+         C.Told := False;
+         Dirty;
+      end if;
       C.Width := Length_Of (Width);
       C.Height := Length_Of (Height);
       if C.Slot not in Window or else C.Full or else not Loose (C.Slot) then
@@ -502,11 +527,16 @@ package body Wm is
    end On_Fullscreen_Requested;
 
    overriding procedure On_Exit_Fullscreen_Requested (H : in out Session; Self : River_Window_V1) is
-      N : constant Tree.Node := Slot_Of (Self);
+      C : Client renames Clients (Find (Self));
    begin
-      if N in Window then
-         Set_Fullscreen (S, N, False);
+      if C.Slot in Window then
+         Set_Fullscreen (S, C.Slot, False);
       end if;
+      --  Not left to Tell, which waits for a screen
+      Exit_Fullscreen (Self);
+      Inform_Not_Fullscreen (Self);
+      C.Full := False;
+      C.Told := False;
    end On_Exit_Fullscreen_Requested;
 
    --  Where the last thalweg had this window. Kind is ' ' if it did not know it.
@@ -1014,7 +1044,7 @@ package body Wm is
    overriding procedure On_Manage_Start (H : in out Session; Self : River_Window_Manager_V1) is
    begin
       --  River only tells the room beside panels in the next round, so do not lay out windows twice
-      if not Ready and then not Screens.Is_Empty and then Screens (1).Usable.Width = 0 then
+      if not Ready and then (Screens.Is_Empty or else Screens (1).Usable.Width = 0) then
          Manage_Finish (Self);
          return;
       end if;
@@ -1030,6 +1060,11 @@ package body Wm is
       if Restoring in Workspace then
          Switch_To (S, Restoring);
          Restoring := None;
+         for C of Clients loop
+            if C.Slot in Window and then Visible (C.Slot) and then Index (Saved, To_String (C.Id) & " ") = 1 then
+               Set_Focus (S, C.Slot);
+            end if;
+         end loop;
       end if;
 
       if Seat /= River_Seat_V1 (Wl.Null_Object) then
@@ -1251,11 +1286,12 @@ package body Wm is
       Good     : Boolean;
       Ignored  : GNAT.OS_Lib.Process_Id with Unreferenced;
       Watched  : Wl.Poll_Array (1 .. 1);
+      Normal   : aliased constant Interfaces.C.int := 0;
+      Unused   : Interfaces.C.int with Unreferenced;
    begin
+      --  Programs started from here must not inherit the priority that ananicy gives thalweg
+      Unused := Set_Scheduler (0, Reset_On_Fork, Normal'Access);
       Load;
-      Listen;
-      Watched (1) := (Fd => (if Requests = No_Socket then -1 else Interfaces.C.int (To_C (Requests))),
-                      Events => Wl.Poll_In, others => <>);
       Reset (S);
       S.Gap := Settings.Gap;
       S.Border := Settings.Border;
@@ -1265,6 +1301,10 @@ package body Wm is
       if Manager = River_Window_Manager_V1 (Wl.Null_Object) then
          raise Program_Error with "this compositor is not river";
       end if;
+      Wl.Dispatch;  --  raises if another thalweg is running, whose socket has to stay
+      Listen;
+      Watched (1) := (Fd => (if Requests = No_Socket then -1 else Interfaces.C.int (To_C (Requests))),
+                      Events => Wl.Poll_In, others => <>);
 
       while not Done loop
          Wait := -1;
