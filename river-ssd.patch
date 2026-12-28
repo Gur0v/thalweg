@@ -268,7 +268,7 @@ index 1c08f2a..63ec32c 100644
          global == server.xdg_foreign_v2.exporter.global or
          global == server.xdg_foreign_v2.importer.global or
 diff --git a/river/Window.zig b/river/Window.zig
-index c82dea9..ea436d2 100644
+index c82dea9..315fb3e 100644
 --- a/river/Window.zig
 +++ b/river/Window.zig
 @@ -352,7 +352,8 @@ pub fn destroy(window: *Window) void {
@@ -298,7 +298,28 @@ index c82dea9..ea436d2 100644
          },
          .ready, .initialized, .mapped => {
              const wm_v1 = server.wm.object orelse return;
-@@ -952,8 +963,19 @@ pub fn renderFinish(window: *Window) void {
+@@ -587,15 +598,11 @@ fn handleRequestInert(
+ 
+ fn handleDestroy(_: *river.WindowV1, window: *Window) void {
+     window.object = null;
+-    window.wm_requested = .init;
+-    window.rendering_requested = .{
+-        .x = window.rendering_requested.x,
+-        .y = window.rendering_requested.y,
+-        .hidden = false,
+-        .border = .{},
+-        .clip = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
+-        .content_clip = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
+-    };
++    // Everything else stays as it is until the next window manager decides, or apps would
++    // leave fullscreen and draw title bars for the moment that a restart takes.
++    window.wm_requested.dimensions = null;
++    window.wm_requested.resizing = false;
++    window.wm_requested.close = false;
+     server.wm.dirtyWindowing();
+     window.node.makeInert();
+     inline for (.{ &window.decorations_above, &window.decorations_below }) |decorations| {
+@@ -952,8 +959,19 @@ pub fn renderFinish(window: *Window) void {
      // scale events for a temporary state that will never be rendered.
      //
      // TODO(wlroots) provide a way to batch changes to the scene graph.
@@ -320,7 +341,7 @@ index c82dea9..ea436d2 100644
  
      window.box.width = window.rendering_sent.width;
      window.box.height = window.rendering_sent.height;
-@@ -1221,16 +1243,6 @@ pub fn unmap(window: *Window) void {
+@@ -1221,16 +1239,6 @@ pub fn unmap(window: *Window) void {
  
      server.wm.dirtyWindowing();
  
