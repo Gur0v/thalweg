@@ -1,7 +1,6 @@
 with Ada.Calendar;          use Ada.Calendar;
 with Ada.Containers.Vectors;
 with Ada.Directories;
-with Ada.Environment_Variables;
 with Ada.Exceptions;
 with Ada.Streams;           use Ada.Streams;
 with Ada.Strings.Fixed;     use Ada.Strings.Fixed;
@@ -13,6 +12,7 @@ with GNAT.OS_Lib;
 with GNAT.Sockets;          use GNAT.Sockets;
 with Interfaces;            use Interfaces;
 with Interfaces.C;
+with Messages;              use Messages;
 with Proto;                 use Proto;
 with Settings;
 with Tree;                  use Tree;
@@ -135,13 +135,6 @@ package body Wm is
 
    ------------------------------------------------------------- saved state
 
-   --  One line per window: identifier, workspace, kind. The first line is the
-   --  workspace in view and the process that started thalweg, which stays the
-   --  same through restarts but not from one session to the next.
-   State_File : constant String :=
-     Ada.Environment_Variables.Value ("XDG_RUNTIME_DIR", "/tmp") & "/thalweg-"
-     & Ada.Environment_Variables.Value ("WAYLAND_DISPLAY", "none");
-
    Saved      : Unbounded_String;  --  what the last thalweg left behind, without the first line
    Written    : Unbounded_String;
    Started_Up : Boolean := False;  --  the startup command has run, perhaps for the thalweg before this one
@@ -183,8 +176,8 @@ package body Wm is
                Root : constant Tree.Node := Root_Of (S, C.Slot);
             begin
                Append (Now, C.Id & " " & Number (Workspace_Of (S, C.Slot))
-                       & (if S.Nodes (Root).Scratch then " s" elsif S.Nodes (Root).On = Floating then " f"
-                          else " t") & ASCII.LF);
+                       & (if S.Nodes (Root).Scratch then " s " elsif S.Nodes (Root).On = Floating then " f "
+                          else " t ") & C.App & ASCII.LF);
             end;
          end if;
       end loop;
@@ -433,7 +426,9 @@ package body Wm is
 
    overriding procedure On_App_Id (H : in out Session; Self : River_Window_V1; App_Id : String) is
    begin
-      Clients (Find (Self)).App := To_Unbounded_String (App_Id);
+      --  Without line breaks and the like, as it goes into the state file
+      Clients (Find (Self)).App := To_Unbounded_String
+        (String'([for C of App_Id => (if C in Character'First .. Character'Pred (' ') then '?' else C)]));
    end On_App_Id;
 
    overriding procedure On_Identifier (H : in out Session; Self : River_Window_V1; Identifier : String) is
@@ -523,9 +518,9 @@ package body Wm is
       Home := None;
       Kind := ' ';
       if From > 0 then
-         Stop := Index (Text, "" & ASCII.LF, From + 1);
-         Kind := Text (Stop - 1);
-         Home := Tree.Node'Value (Text (From + Id'Length + 2 .. Stop - 3));
+         Stop := Index (Text, " ", From + Id'Length + 2);
+         Home := Tree.Node'Value (Text (From + Id'Length + 2 .. Stop - 1));
+         Kind := Text (Stop + 1);
       end if;
    end Recall;
 
@@ -1206,39 +1201,45 @@ package body Wm is
    Requests : Socket_Type := No_Socket;
 
    procedure Listen is
-      Path    : constant String := State_File & ".sock";
       Ignored : Boolean;
    begin
-      GNAT.OS_Lib.Delete_File (Path, Ignored);
+      GNAT.OS_Lib.Delete_File (Socket_File, Ignored);
       Create_Socket (Requests, Family_Unix, Socket_Datagram);
       Set_Close_On_Exec (Requests, True, Ignored);
-      Bind_Socket (Requests, Unix_Socket_Address (Path));
+      Bind_Socket (Requests, Unix_Socket_Address (Socket_File));
    exception
       when X : Socket_Error =>
          Log ("no requests from other programs: " & Ada.Exceptions.Exception_Message (X));
          Requests := No_Socket;
    end Listen;
 
-   --  The number of a workspace goes there, anything else is ignored
+   --  Anything that is not a command is ignored, and so is everything while the screen is locked
    procedure Receive is
-      Data : Stream_Element_Array (1 .. 3);
+      Data : Stream_Element_Array (1 .. Longest + 1);
       Last : Stream_Element_Offset;
-      N    : Integer := 0;
+      Text : String (1 .. Longest);
+      M    : Message;
    begin
       Receive_Socket (Requests, Data, Last);
-      for D of Data (1 .. Last) loop
-         if D not in 48 .. 57 then
-            return;
-         end if;
-         N := 10 * N + Integer (D - 48);
-      end loop;
-      if N in Integer (Workspace'First) .. Integer (Workspace'Last) and then not Locked then
-         Switch_To (S, Tree.Node (N));
-         Focus_Asked := True;
-         Dirty;
+      if Last > Longest or else Locked then
+         return;
       end if;
+      for I in 1 .. Last loop
+         Text (Integer (I)) := Character'Val (Data (I));
+      end loop;
+      M := Parse (Text (1 .. Integer (Last)));
+      if M.Window = "" then
+         Run_Bind (M.Bind);
+      else
+         for C of Clients loop
+            if C.Slot in Window and then C.Id = M.Window then
+               Send (S, C.Slot, M.Bind.Number);
+            end if;
+         end loop;
+      end if;
+      Dirty;
    exception
-      when Socket_Error => null;
+      when Socket_Error | Constraint_Error => null;
    end Receive;
 
    ------------------------------------------------------------- main loop

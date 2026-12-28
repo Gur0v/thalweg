@@ -926,27 +926,19 @@ package body Tree with SPARK_Mode is
       end if;
    end Toggle_Layout;
 
-   procedure Move_To (S : in out State; W : Workspace) is
-      Old    : constant Workspace := S.Current;
-      N      : Node := S.Focus;
-      Parent : Node;
-      Full   : Boolean;
-      Whole  : constant Boolean := N in Workspace;
+   procedure Send (S : in out State; N : Node; W : Workspace) is
+      Old     : constant Node := Workspace_Of (S, N);  --  none for a hidden scratchpad window
+      Parent  : constant Node := S.Nodes (N).Parent;
+      Full    : constant Boolean := S.Nodes (Old).Full = N;
+      Focused : constant Boolean := Within (S, S.Focus, N);
    begin
-      if Whole then
-         Wrap_Children (S, Old, N);
-      end if;
-      if N = None then
-         return;
-      elsif W = Old and then (S.Nodes (N).On = Floating or else not Is_Floating (S, N)
-                              or else S.Nodes (W).First (Tiled) = None)
+      if W = Old and then (S.Nodes (N).On = Floating or else not Is_Floating (S, N)
+                           or else S.Nodes (W).First (Tiled) = None)
       then
          return;  --  but something inside a floating group does get tiled, like in sway
       end if;
       Refresh (S, W);
-      Parent := S.Nodes (N).Parent;
-      Full := S.Nodes (Old).Full = N;
-      if S.Nodes (N).On = Floating then
+      if Old = None or else S.Nodes (N).On = Floating then
          Detach (S, N);
          Link (S, N, W, None, Floating);
       else
@@ -962,11 +954,26 @@ package body Tree with SPARK_Mode is
       if Full then
          S.Nodes (W).Full := N;
       end if;
-      S.Focus := Old;
-      if not Whole then
+      if Focused then
+         S.Focus := S.Current;
          Fall_Back (S, Parent, Old);
+      elsif Old = None then
+         Touch (S, N);
+         Touch (S, S.Current);
+         Touch (S, S.Focus);
       end if;
       Reap (S, Parent);
+   end Send;
+
+   procedure Move_To (S : in out State; W : Workspace) is
+      N : Node := S.Focus;
+   begin
+      if N in Workspace then
+         Wrap_Children (S, N, N);
+      end if;
+      if N /= None then
+         Send (S, N, W);
+      end if;
    end Move_To;
 
    ------------------------------------------------------------- geometry

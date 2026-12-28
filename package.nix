@@ -76,7 +76,7 @@ stdenv.mkDerivation {
   '';
   buildPhase = "sh build.sh";
   installPhase = ''
-    install -D obj/thalweg $out/bin/thalweg
+    install -D -t $out/bin obj/thalweg obj/thalwegmsg
     ln -s ${checkedCore} $out/proofs
   '';
 

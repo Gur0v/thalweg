@@ -118,6 +118,8 @@ def do(command):
         if source:
             time.sleep(0.15)  # until the windows are where sway says they are
             pointer.drag((source["x"] + 8, source["y"] + 8), (int(x), int(y)))
+    elif verb == "send" and len(rest) == 2:
+        msg(f'[app_id="^{rest[0]}$"] move container to workspace number {rest[1]}')
     else:
         msg({"focus": "focus " + "".join(rest), "move": "move " + "".join(rest), "parent": "focus parent",
              "splith": "splith", "splitv": "splitv", "toggle": "layout toggle split", "float": "floating toggle",
@@ -159,6 +161,12 @@ def pick(rng):
     choices += ["layer"] * 2 + [f"goto {rng.randint(1, 3)}"] * 2 + [f"send {rng.randint(1, 3)}"] * 3
     if windows(root):
         choices += ["float"] * 3 + ["stash"] * 2 + ["show"] * 3
+    names = [w["app_id"] for w in windows(root)]
+    to = str(rng.randint(1, 3))
+    there = [w["app_id"] for space in every(root) if space["type"] == "workspace" and space["name"] == to for w in windows(space)]
+    #  sway moves a window that is there already to the end, thalweg leaves it alone
+    if once := [n for n in names if names.count(n) == 1 and n not in there]:
+        choices += [f"send {rng.choice(once)} {to}"] * 4
     x, y = rng.randint(5, 1914), rng.randint(5, 1074)
     #  floating windows are not the same size in both, so keep off them
     free = [w for w in tiled if not any(

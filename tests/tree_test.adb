@@ -139,6 +139,13 @@ procedure Tree_Test is
       elsif Verb = "stash" then To_Scratchpad (S);
       elsif Verb = "show" then Show_Scratchpad (S);
       elsif Verb = "goto" then Switch_To (S, Workspace'Value (Rest));
+      elsif Verb = "send" and then Rest (Rest'First) in 'A' .. 'Z' then
+         for N in Window loop
+            if S.Nodes (N).Used and then Name (N) = Rest (Rest'First) then
+               Send (S, N, Workspace'Value (Rest (Rest'First + 2 .. Rest'Last)));
+               exit;
+            end if;
+         end loop;
       elsif Verb = "send" then Move_To (S, Workspace'Value (Rest));
       elsif Verb = "drag" then
          declare
@@ -272,6 +279,7 @@ procedure Tree_Test is
                when 85 .. 87 => "show",
                when 88 .. 89 => "goto" & Integer'Image (1 + Pick mod 3),
                when 90 .. 91 => "send" & Integer'Image (1 + Pick mod 3),
+               when 92 .. 93 => "send " & Character'Val (65 + Pick mod 26) & Integer'Image (1 + Pick mod 3),
                when others   => "");
          if Command = "" then
             Drag (Window'Val (11 + Pick mod 8), Pick * 20, Pick * 11);
@@ -316,6 +324,9 @@ begin
    Expect ("open, stash, show", "H[] +*A");
    Expect ("open, open, stash, open, stash, show, show, show", "H[A] +*C");
    Expect ("open, open, splitv, open, parent, send 5, goto 5", "V[B *C]");
+   Expect ("open, open, splitv, open, send A 2, send B 2", "H[V[*C]]");
+   Expect ("open, open, splitv, open, send A 2, send B 2, goto 2", "H[A *B]");
+   Expect ("open, open, stash, send B 2, goto 2", "H[] +*B");
    Expect ("open, open, drag A 1440 540", "H[B *A]");
    Expect ("open, open, open, drag A 1910 540", "H[B C *A]");
    Expect ("open, open, drag A 480 540", "H[*A B]");

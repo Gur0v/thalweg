@@ -339,15 +339,50 @@ def special_stubborn_app():
 
 
 def special_request():
-    """A workspace number sent to the socket goes there, nonsense does nothing"""
+    """thalwegmsg does what the keys do and sends any window anywhere; nonsense does nothing"""
+    msg = os.path.join(os.path.dirname(thalweg), "thalwegmsg")
+
+    def tell(*words, code=0):
+        got = subprocess.run([msg, *words], env=env, capture_output=True, text=True)
+        assert got.returncode == code, (words, got)
+        return got.stdout
+
+    def windows():
+        return {app: (id, place, kind) for id, place, kind, app in (l.split(" ", 3) for l in tell().splitlines())}
+
     run("open", "open")
     old = thalweg_pid()
+    junk = b"", b"0", b"11", b"999999", b"-3", b"x", b"send", b"send 0", b"send x 3", b"focus centre", b"close all", \
+        b"run foot", b"exit-session", b"\0", b"send " + b"x" * 200 + b" 3"
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as out:
-        for text in (b"", b"0", b"11", b"999999", b"-3", b"x", b"3"):
+        for text in junk:
             out.sendto(text, state + ".sock")
+    for words in ("nonsense",), ("focus", "centre"), ("send", "11"), ("run", "foot"), ("exit-session",):
+        tell(*words, code=2)
+    tell("focus", "left")
+    done.append("focus left")
+    run("open")
+    assert windows()["C"][1:] == ("1", "t"), windows()
+    tell("send", windows()["B"][0], "3")
+    wait(lambda: windows()["B"][1] == "3", "B on workspace 3")
+    done.append("send B 3")
+    tell("split", "vertical")
+    tell("send", "4")
+    done.extend(["splitv", "send 4"])
+    wait(lambda: windows()["C"][1] == "4", "C on workspace 4")
+    tell("3")
     done.append("goto 3")
     wait(lambda: state_lines()[0].startswith("3 "), "workspace 3")
-    run("open", "goto 1", "focus left")
+    tell("stash")
+    done.append("stash")
+    wait(lambda: windows()["B"][1:] == ("0", "s"), "B in the scratchpad")
+    tell("send", windows()["B"][0], "4")
+    done.append("send B 4")
+    wait(lambda: windows()["B"][1] == "4", "B on workspace 4")
+    tell("go-to", "4")
+    tell("toggle-floating")
+    done.extend(["goto 4", "float"])
+    run("open", "goto 1", "goto 4", "focus left")
     assert thalweg_pid() == old, "thalweg restarted"
 
 

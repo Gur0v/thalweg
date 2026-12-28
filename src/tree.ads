@@ -85,6 +85,7 @@ package Tree with SPARK_Mode is
    procedure Settle (S : in out State; N : Window; Width, Height : Length);
    procedure Place (S : in out State; N : Node; Area : Box);  --  floating roots only
    procedure Stash (S : in out State; N : Node);  --  hide it in the scratchpad
+   procedure Send (S : in out State; N : Node; W : Workspace);  --  the focus stays, unless it was in N
    procedure Arrange (S : in out State);
 
    --  Commands, each acting on the focus
