@@ -58,7 +58,7 @@ thalwegmsg send 3        # the focused window
 thalwegmsg go-to 3
 ```
 
-Without arguments it lists the windows: ID, workspace, kind (`t` tiled, `f` floating, `s` scratchpad) and app. A window hidden in the scratchpad is on workspace 0. With an ID you can send any window somewhere, and your focus stays where it is. This moves everything from workspace 2 to 5:
+Without arguments it lists the windows, the focused one first: ID, workspace, kind (`t` tiled, `f` floating, `s` scratchpad) and app. A window hidden in the scratchpad is on workspace 0. With an ID you can send any window somewhere, and your focus stays where it is. This moves everything from workspace 2 to 5:
 
 ```sh
 thalwegmsg | awk '$2 == 2 { print $1 }' | while read -r id; do thalwegmsg send "$id" 5; done
