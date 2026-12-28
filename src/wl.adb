@@ -10,7 +10,6 @@ package body Wl is
    use Kinds;
 
    function wl_display_connect (Name : Address) return Address with Import, Convention => C;
-   procedure wl_display_disconnect (D : Address) with Import, Convention => C;
    function wl_display_get_fd (D : Address) return int with Import, Convention => C;
    function wl_display_prepare_read (D : Address) return int with Import, Convention => C;
    procedure wl_display_cancel_read (D : Address) with Import, Convention => C;
@@ -20,7 +19,6 @@ package body Wl is
    function wl_display_get_error (D : Address) return int with Import, Convention => C;
    function wl_display_get_protocol_error (D : Address; Iface, Id : Address) return Unsigned_32
      with Import, Convention => C;
-   function wl_proxy_get_id (P : Address) return Unsigned_32 with Import, Convention => C;
    function wl_proxy_get_version (P : Address) return Unsigned_32 with Import, Convention => C;
    function wl_proxy_add_dispatcher (P : Address; Dispatcher, Implementation, Data : Address) return int
      with Import, Convention => C;
@@ -68,9 +66,6 @@ package body Wl is
          raise Connection_Error with "cannot create proxy";
       end if;
    end Attach;
-
-   function Id (O : Object) return Unsigned_32 is
-     (if O = Null_Object then 0 else wl_proxy_get_id (Address (O)));
 
    function Connect return Object is
    begin
@@ -144,11 +139,6 @@ package body Wl is
       Deliver;
       Sent := wl_display_flush (Display);  --  answer before the caller goes on
    end Dispatch;
-
-   procedure Disconnect is
-   begin
-      wl_display_disconnect (Display);
-   end Disconnect;
 
    procedure Set_Decoder (D : not null Decoder) is
    begin

@@ -147,7 +147,7 @@ package body Tree with SPARK_Mode is
    end Window_At;
 
    function Look_Of (S : State; N : Node) return Look is
-     (if S.Focus /= None and then Within (S, N, S.Focus) then Focused
+     (if Within (S, N, S.Focus) then Focused
       elsif S.Nodes (N).Parent /= None and then Newest_Child (S, S.Nodes (N).Parent) = N
       then Focused_Inactive
       else Unfocused);
@@ -302,13 +302,11 @@ package body Tree with SPARK_Mode is
       Around : Node;
       Was    : constant Boolean := S.Focus = N;
    begin
-      if E.Scratch and then E.Parent /= None then
+      if E.Scratch then
          Focus_And_Raise (S, Inactive (S, N));
          E := S.Nodes (N);
       end if;
-      if E.Parent = None then
-         return;
-      elsif E.On = Tiled and then Is_Only_Child (S, N) then
+      if E.On = Tiled and then Is_Only_Child (S, N) then
          S.Nodes (E.Parent).Layout := Layout;
          return;
       end if;
@@ -396,7 +394,7 @@ package body Tree with SPARK_Mode is
 
    --  Drop N from the tree. Focus goes to the last used window nearby, or that window becomes next in line.
    procedure Free (S : in out State; N : Node) is
-      Focused : constant Boolean := S.Focus /= None and then Within (S, S.Focus, N);
+      Focused : constant Boolean := Within (S, S.Focus, N);
       Current : Node := S.Nodes (N).Parent;
       Next    : Node := None;
    begin
@@ -493,7 +491,7 @@ package body Tree with SPARK_Mode is
       Target  : Node := None;
       Parent  : Node;
    begin
-      if S.Focus in None | Workspace or else Full /= None then
+      if S.Focus in Workspace or else Full /= None then
          return;
       elsif S.Nodes (S.Focus).On = Floating then
          Focus_Floating_Side (S, To);
@@ -524,14 +522,14 @@ package body Tree with SPARK_Mode is
 
    procedure Focus_Parent (S : in out State) is
    begin
-      if S.Focus not in None | Workspace and then S.Nodes (S.Current).Full = None then
+      if S.Focus not in Workspace and then S.Nodes (S.Current).Full = None then
          Set_Focus (S, S.Nodes (S.Focus).Parent);
       end if;
    end Focus_Parent;
 
    procedure Focus_Other_Layer (S : in out State) is
       Now    : constant Layer :=
-        (if S.Focus not in None | Workspace and then Is_Floating (S, S.Focus) then Floating else Tiled);
+        (if S.Focus not in Workspace and then Is_Floating (S, S.Focus) then Floating else Tiled);
       Target : constant Node := Newest_On (S, S.Current, (if Now = Tiled then Floating else Tiled));
    begin
       if Target /= None then
@@ -565,9 +563,6 @@ package body Tree with SPARK_Mode is
       W      : constant Node := Workspace_Of (S, N);
       Parent : constant Node := S.Nodes (N).Parent;
    begin
-      if W = None then
-         return;
-      end if;
       Detach (S, N);
       Link (S, N, W, None, Floating);
       S.Nodes (N).Area := Default_Area (S, N);
@@ -615,7 +610,7 @@ package body Tree with SPARK_Mode is
             S.Nodes (S.Current).Layout := Horizontal;
             Set_Focus (S, N);
          end if;
-      elsif N /= None and then Is_Floating (S, N) then
+      elsif Is_Floating (S, N) then
          N := Root_Of (S, N);
       end if;
    end Whole_Focus;
@@ -696,16 +691,13 @@ package body Tree with SPARK_Mode is
       Detach (S, N);
       Link (S, N, S.Current, None, Floating);
       Set_Focus (S, Inactive (S, N));
-      if S.Focus = None or else not Within (S, S.Focus, N) then
-         Set_Focus (S, N);
-      end if;
    end Show;
 
    procedure Show_Scratchpad (S : in out State) is
       Root : Node := None;
       N    : Node := S.Nodes (S.Current).First (Floating);
    begin
-      if S.Focus not in None | Workspace and then Is_Floating (S, S.Focus) then
+      if S.Focus not in Workspace and then Is_Floating (S, S.Focus) then
          Root := Root_Of (S, S.Focus);
          if S.Nodes (Root).Scratch then
             Hide (S, Root);
@@ -812,7 +804,6 @@ package body Tree with SPARK_Mode is
    procedure Move_Into (S : in out State; N, Target : Node; To : Direction) is
       W    : constant Node := Workspace_Of (S, N);
       Into : Node := Target;
-      Next : Node;
    begin
       for I in Step loop
          if Into not in Split then
@@ -831,13 +822,7 @@ package body Tree with SPARK_Mode is
             Squash (S, W);
             return;
          end if;
-         Next := Newest_Child (S, Into);
-         if Next = None then
-            Detach (S, N);
-            Link (S, N, Into, None, Tiled);
-            return;
-         end if;
-         Into := Next;
+         Into := Newest_Child (S, Into);
       end loop;
    end Move_Into;
 
@@ -848,9 +833,8 @@ package body Tree with SPARK_Mode is
       Parent     : Node;
       Target     : Node := None;
       Wrapped    : Boolean := False;
-      Found      : Boolean := False;
    begin
-      if N in None | Workspace or else S.Nodes (S.Current).Full /= None
+      if N in Workspace or else S.Nodes (S.Current).Full /= None
         or else S.Nodes (N).On = Floating
       then
          return;
@@ -864,10 +848,8 @@ package body Tree with SPARK_Mode is
             return;
          elsif S.Nodes (Parent).Layout = Axis_Of (To) then
             Target := Neighbour (S, Current, To);
-            if Current /= N or else Target /= None then
-               Found := True;
-               exit;
-            elsif Parent in Workspace then
+            exit when Current /= N or else Target /= None;
+            if Parent in Workspace then
                return;  --  already at the edge of the only screen
             end if;
             Current := Parent;
@@ -887,9 +869,6 @@ package body Tree with SPARK_Mode is
             Current := Parent;
          end if;
       end loop;
-      if not Found then
-         return;
-      end if;
 
       if Target /= None then
          Move_Into (S, N, Target, To);
@@ -915,7 +894,7 @@ package body Tree with SPARK_Mode is
          if Middle /= None then
             Set_Focus (S, Middle);
          end if;
-      elsif S.Focus /= None then
+      else
          Wrap (S, S.Focus, Layout);
       end if;
    end Split_Focus;
@@ -927,7 +906,7 @@ package body Tree with SPARK_Mode is
    begin
       if N in Workspace then
          S.Nodes (N).Layout := Other (S.Nodes (N).Layout);
-      elsif N = None or else P = None or else S.Nodes (N).On = Floating then
+      elsif S.Nodes (N).On = Floating then
          return;
       elsif P in Workspace then
          --  A new split turns, the workspace itself does not, like i3
@@ -1143,7 +1122,6 @@ package body Tree with SPARK_Mode is
             + (if Child = N then Amount elsif Child = Beside then -Amount else 0));
          Child := S.Nodes (Child).Next;
       end loop;
-      Arrange (S);
    end Resize;
 
    ------------------------------------------------------------- drag and drop

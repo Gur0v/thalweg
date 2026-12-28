@@ -8,7 +8,6 @@ project Thalweg is
    package Compiler is
       for Default_Switches ("Ada") use ("-gnat2022", "-gnatwaC", "-gnatwe", "-gnata", "-O2", "-g");
       for Switches ("proto_tables.adb") use ("-gnat2022", "-gnatws", "-O0");
-      for Switches ("proto.ads") use ("-gnat2022", "-gnatws", "-O1");
       for Switches ("proto.adb") use ("-gnat2022", "-gnatws", "-O1");
    end Compiler;
    package Binder is

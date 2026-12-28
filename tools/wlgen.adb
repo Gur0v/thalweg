@@ -1,6 +1,5 @@
 --  Wayland protocol XML -> Ada.  usage: wlgen OUTDIR FILE.xml...
---  Emits kinds.ads, proto.ads, proto.adb (used by both runtimes) and
---  proto_tables.adb (wl_interface tables, only the libwayland runtime needs them).
+--  Emits kinds.ads, proto.ads, proto.adb and proto_tables.adb (wl_interface tables).
 with Ada.Characters.Handling; use Ada.Characters.Handling;
 with Ada.Command_Line;        use Ada.Command_Line;
 with Ada.Containers.Vectors;

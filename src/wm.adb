@@ -13,7 +13,6 @@ with GNAT.OS_Lib;
 with GNAT.Sockets;          use GNAT.Sockets;
 with Interfaces;            use Interfaces;
 with Interfaces.C;
-with Processes;
 with Proto;                 use Proto;
 with Settings;
 with Tree;                  use Tree;
@@ -21,7 +20,7 @@ with Wl;
 
 package body Wm is
 
-   use type Interfaces.C.int, Interfaces.C.short, Processes.Id;
+   use type Interfaces.C.int, Interfaces.C.short, GNAT.OS_Lib.Process_Id;
 
    All_Edges : constant := River_Window_V1_Edges_Top + River_Window_V1_Edges_Bottom
      + River_Window_V1_Edges_Left + River_Window_V1_Edges_Right;
@@ -117,34 +116,43 @@ package body Wm is
    Shapes : Wp_Cursor_Shape_Manager_V1 := Wp_Cursor_Shape_Manager_V1 (Wl.Null_Object);
    Cursor : Wp_Cursor_Shape_Device_V1 := Wp_Cursor_Shape_Device_V1 (Wl.Null_Object);
 
-   Asking_To_Exit : Processes.Id := Processes.None;
+   Asking_To_Exit : GNAT.OS_Lib.Process_Id := GNAT.OS_Lib.Invalid_Pid;
 
    procedure Log (Text : String) is
    begin
       Put_Line (Standard_Error, "thalweg: " & Text);
    end Log;
 
+   function Parent_Process return Interfaces.C.int
+     with Import, Convention => C, External_Name => "getppid";
+
+   function Start (Command : String) return GNAT.OS_Lib.Process_Id is
+      Dash_C : aliased String := "-c";
+      Text   : aliased String := Command;
+   begin
+      return GNAT.OS_Lib.Non_Blocking_Spawn ("/bin/sh", [Dash_C'Unchecked_Access, Text'Unchecked_Access]);
+   end Start;
+
    ------------------------------------------------------------- saved state
 
    --  One line per window: identifier, workspace, kind. The first line is the
    --  workspace in view and the process that started thalweg, which stays the
    --  same through restarts but not from one session to the next.
-   package Files renames Ada.Directories;
    State_File : constant String :=
      Ada.Environment_Variables.Value ("XDG_RUNTIME_DIR", "/tmp") & "/thalweg-"
      & Ada.Environment_Variables.Value ("WAYLAND_DISPLAY", "none");
 
-   Saved     : Unbounded_String;  --  what the last thalweg left behind, without the first line
-   Written   : Unbounded_String;
-   Restarted : Boolean := False;
-   Restoring : Tree.Node := None;  --  the workspace to go back to
+   Saved      : Unbounded_String;  --  what the last thalweg left behind, without the first line
+   Written    : Unbounded_String;
+   Started_Up : Boolean := False;  --  the startup command has run, perhaps for the thalweg before this one
+   Restoring  : Tree.Node := None;  --  the workspace to go back to
 
    function Number (N : Tree.Node) return String is (Trim (N'Image, Ada.Strings.Left));
 
    procedure Load is
       F : File_Type;
    begin
-      if not Files.Exists (State_File) then
+      if not Ada.Directories.Exists (State_File) then
          return;
       end if;
       Open (F, In_File, State_File);
@@ -152,8 +160,8 @@ package body Wm is
          Line  : constant String := Get_Line (F);
          Space : constant Natural := Index (Line, " ");
       begin
-         if Line (Space + 1 .. Line'Last) = Processes.Parent'Image then
-            Restarted := True;
+         if Line (Space + 1 .. Line'Last) = Parent_Process'Image then
+            Started_Up := True;
             Restoring := Tree.Node'Value (Line (Line'First .. Space - 1));
             while not End_Of_File (F) loop
                Append (Saved, Get_Line (F) & ASCII.LF);
@@ -164,9 +172,10 @@ package body Wm is
    end Load;
 
    procedure Save is
-      Now : Unbounded_String :=
-        To_Unbounded_String (Number (S.Current) & " " & Processes.Parent'Image & ASCII.LF);
-      F   : File_Type;
+      Now     : Unbounded_String :=
+        To_Unbounded_String (Number (S.Current) & " " & Parent_Process'Image & ASCII.LF);
+      F       : File_Type;
+      Ignored : Boolean;
    begin
       for C of Clients loop
          if C.Slot /= None then
@@ -184,10 +193,7 @@ package body Wm is
          Create (F, Out_File, State_File & ".new");
          Put (F, Slice (Now, 1, Length (Now) - 1));  --  closing the file ends the last line
          Close (F);
-         if Files.Exists (State_File) then
-            Files.Delete_File (State_File);
-         end if;
-         Files.Rename (State_File & ".new", State_File);
+         GNAT.OS_Lib.Rename_File (State_File & ".new", State_File, Ignored);
       end if;
    end Save;
 
@@ -694,14 +700,14 @@ package body Wm is
    ------------------------------------------------------------- keys
 
    procedure Run_Bind (B : Key_Bind) is
-      Started : Processes.Id;
+      Started : GNAT.OS_Lib.Process_Id;
       pragma Unreferenced (Started);
    begin
       if B.Act in Binds.Focus .. Binds.Send_To then
          Focus_Asked := True;
       end if;
       case B.Act is
-         when Binds.Run => Started := Processes.Start (B.Command.all);
+         when Binds.Run => Started := Start (B.Command.all);
          when Binds.Close =>
             for C of Clients loop
                if C.Slot /= None and then Within (S, C.Slot, S.Focus) then
@@ -724,8 +730,8 @@ package body Wm is
          when Binds.Exit_Session =>
             if B.Command = null then
                Exit_Session (Manager);
-            elsif Asking_To_Exit = Processes.None then
-               Asking_To_Exit := Processes.Start (B.Command.all);
+            elsif Asking_To_Exit = GNAT.OS_Lib.Invalid_Pid then
+               Asking_To_Exit := Start (B.Command.all);
             end if;
       end case;
    end Run_Bind;
@@ -753,14 +759,14 @@ package body Wm is
 
    overriding procedure On_Released (H : in out Session; Self : River_Xkb_Binding_V1) is
       I       : constant Natural := Index_Of (Self);
-      Started : Processes.Id;
+      Started : GNAT.OS_Lib.Process_Id;
       pragma Unreferenced (Started);
    begin
       if I = Held then
          Held := 0;
       end if;
       if I > 0 and then Settings.Keys (I).Release_Command /= null then
-         Started := Processes.Start (Settings.Keys (I).Release_Command.all);
+         Started := Start (Settings.Keys (I).Release_Command.all);
       end if;
    end On_Released;
 
@@ -1240,17 +1246,15 @@ package body Wm is
    procedure Run is
       H        : aliased Session;
       Wait     : Integer;
-      Finished : Processes.Id;
+      Finished : GNAT.OS_Lib.Process_Id;
       Good     : Boolean;
-      Started  : Boolean;
-      Ignored  : Processes.Id with Unreferenced;
+      Ignored  : GNAT.OS_Lib.Process_Id with Unreferenced;
       Watched  : Wl.Poll_Array (1 .. 1);
    begin
       Load;
       Listen;
       Watched (1) := (Fd => (if Requests = No_Socket then -1 else Interfaces.C.int (To_C (Requests))),
                       Events => Wl.Poll_In, others => <>);
-      Started := Restarted;
       Reset (S);
       S.Gap := Settings.Gap;
       S.Border := Settings.Border;
@@ -1271,7 +1275,7 @@ package body Wm is
             end if;
             Wait := Integer'Max (0, Integer ((Next_Repeat - Clock) * 1000));
          end if;
-         if Asking_To_Exit /= Processes.None then
+         if Asking_To_Exit /= GNAT.OS_Lib.Invalid_Pid then
             Wait := (if Wait < 0 then 100 else Integer'Min (Wait, 100));
          end if;
          Wl.Dispatch (Wait, Watched);
@@ -1283,23 +1287,22 @@ package body Wm is
             if Op = Idle then
                Save;
             end if;
-            if not Started and then Settings.Startup /= "" then
-               Ignored := Processes.Start (Settings.Startup);
+            if not Started_Up and then Settings.Startup /= "" then
+               Ignored := Start (Settings.Startup);
             end if;
-            Started := True;
+            Started_Up := True;
          end if;
          loop
-            Processes.Collect (Finished, Good);
-            exit when Finished = Processes.None;
+            GNAT.OS_Lib.Non_Blocking_Wait_Process (Finished, Good);
+            exit when Finished = GNAT.OS_Lib.Invalid_Pid;
             if Finished = Asking_To_Exit then
-               Asking_To_Exit := Processes.None;
+               Asking_To_Exit := GNAT.OS_Lib.Invalid_Pid;
                if Good then
                   Exit_Session (Manager);
                end if;
             end if;
          end loop;
       end loop;
-      Wl.Disconnect;
    end Run;
 
 end Wm;

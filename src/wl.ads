@@ -7,7 +7,6 @@ with System;
 package Wl is
    type Object is private;
    Null_Object : constant Object;
-   function Id (O : Object) return Unsigned_32;  --  for logs only
 
    type Fixed is delta 2.0**(-8) range -(2.0**23) .. 2.0**23 - 2.0**(-8) with Size => 32, Small => 2.0**(-8);
    type File_Descriptor is new Interfaces.C.int;
@@ -29,8 +28,6 @@ package Wl is
    Poll_In : constant := 1;
    --  Also stop waiting when something happens on one of these
    procedure Dispatch (Timeout : Integer; Extra : in out Poll_Array);
-
-   procedure Disconnect;
 
    --  Everything below is for generated code
    type Message (<>) is limited private;
