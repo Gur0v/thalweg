@@ -621,7 +621,8 @@ package body Tree with SPARK_Mode is
    end Whole_Focus;
 
    procedure Toggle_Floating (S : in out State) is
-      N : Node;
+      N    : Node;
+      Full : constant Node := S.Nodes (S.Current).Full;
    begin
       Whole_Focus (S, N);
       if N /= None then
@@ -630,6 +631,7 @@ package body Tree with SPARK_Mode is
          else
             Make_Floating (S, N);
          end if;
+         S.Nodes (S.Current).Full := Full;
       end if;
    end Toggle_Floating;
 
@@ -1037,7 +1039,7 @@ package body Tree with SPARK_Mode is
          S.Nodes (Kids (I)).Share (Along) := Share (I);
       end loop;
 
-      Divide (Share, Count, Extent (Area, Along), S.Gap, Starts, Sizes);
+      Divide (Share, Count, Extent (Area, Along), S.Gap, (if Along = Horizontal then 100 else 60), Starts, Sizes);
       for I in 1 .. Count loop
          S.Nodes (Kids (I)).Area :=
            (if Along = Horizontal
@@ -1185,8 +1187,11 @@ package body Tree with SPARK_Mode is
       D.Target := None;
       D.Where := Centre;
       if Over = None then
-         D.Target := S.Current;
-         D.Shape := S.Nodes (S.Current).Area;
+         --  Over a panel the rectangle stays where it was, and letting go does nothing
+         if Contains (S.Usable, X, Y) then
+            D.Target := S.Current;
+            D.Shape := S.Nodes (S.Current).Area;
+         end if;
          return;
       end if;
 

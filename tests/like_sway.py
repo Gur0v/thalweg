@@ -6,7 +6,7 @@ usage: like_sway.py TREE_TEST [COMMANDS|-] [SEED]     needs sway, foot and wtype
 The rules come from sway commit eef8ae5. Release 1.12 differs from it in a few places:
 it reverses windows when it flattens a split and does not wrap focus between floating ones.
 """
-import json, os, random, re, shutil, socket, struct, subprocess, sys, tempfile, time
+import json, os, random, re, shutil, signal, socket, struct, subprocess, sys, tempfile, time
 
 from pointer import Pointer
 
@@ -63,10 +63,7 @@ def tree():
 
 
 def windows(node):
-    found = [node] if node.get("pid") else []
-    for child in node["nodes"] + node["floating_nodes"]:
-        found += windows(child)
-    return found
+    return [n for n in every(node) if n.get("pid")]
 
 
 def current(root):
@@ -88,13 +85,13 @@ def show(node, floating=False, sizes=False):
 
 
 def same(a, b):
-    """Equal but for floating sizes, split rectangles and a few pixels of rounding"""
+    """Equal but for floating sizes, split rectangles and a pixel of rounding"""
     b = re.sub(r"\](\([^)]*\))", "]", b)
     head, *floats = b.split(" +")
     b = " +".join([head] + [re.sub(r"\([^)]*\)", "", x) for x in floats])
     number = re.compile(r"\d+")
     return number.sub("#", a) == number.sub("#", b) and all(
-        abs(int(x) - int(y)) <= 4 for x, y in zip(number.findall(a), number.findall(b)))
+        abs(int(x) - int(y)) <= 1 for x, y in zip(number.findall(a), number.findall(b)))
 
 
 def do(command):
@@ -172,7 +169,8 @@ def pick(rng):
     return rng.choice(choices)
 
 
-sway = subprocess.Popen(["sway", "-c", config], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+sway = subprocess.Popen(["sway", "-c", config], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        start_new_session=True)
 bad = 0
 try:
     ipc = socket.socket(socket.AF_UNIX)
@@ -210,7 +208,8 @@ except (OSError, RuntimeError) as error:
 finally:
     for child in do.children:
         child.kill()
-    sway.terminate()
+    if sway.poll() is None:
+        os.killpg(sway.pid, signal.SIGTERM)  # sway can be a wrapper that does not take the real one along
     sway.wait()
     shutil.rmtree(runtime, ignore_errors=True)
 sys.exit(bad)

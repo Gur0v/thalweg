@@ -14,24 +14,23 @@ package Space with SPARK_Mode, Pure is
    type Weights is array (Part) of Weight;
    type Lengths is array (Part) of Length;
 
-   --  Gaps shrink before windows get narrower than this, as in sway
-   Smallest : constant := 100;
-
-   function Fit_Gap (Count : Part; Total : Length; Gap : Pixels) return Pixels is
+   --  Gaps shrink before windows get smaller than Least, as in sway
+   function Fit_Gap (Count : Part; Total : Length; Gap, Least : Pixels) return Pixels is
      (if Count = 1 then 0
-      else Integer'Min (Gap, Integer'Max (0, Total - Smallest * Count) / (Count - 1)));
+      else Integer'Min (Gap, Integer'Max (0, Total - Least * Count) / (Count - 1)));
 
    procedure Divide
      (Share  : Weights;
       Count  : Part;
       Total  : Length;
       Gap    : Pixels;
+      Least  : Pixels;
       Starts : out Lengths;
       Sizes  : out Lengths)
    with Post =>
      Starts (1) = 0
      and then Starts (Count) + Sizes (Count) = Total
      and then (for all I in 1 .. Count - 1 =>
-                 Starts (I + 1) = Starts (I) + Sizes (I) + Fit_Gap (Count, Total, Gap));
+                 Starts (I + 1) = Starts (I) + Sizes (I) + Fit_Gap (Count, Total, Gap, Least));
 
 end Space;

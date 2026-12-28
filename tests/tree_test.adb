@@ -304,6 +304,8 @@ begin
    Expect ("open, open, splitv, open, close", "H[A V[*B]]");
    Expect ("open, open, toggle", "H[V[A *B]]");
    Expect ("open, toggle", "H[V[*A]]");
+   Expect ("open, open, open, open",
+           "H[A(3,3 476x1074) B(482,3 476x1074) C(961,3 476x1074) *D(1440,3 477x1074)]", True);
    Expect ("open, open, splith, open", "H[A(3,3 956x1074) H[B(962,3 476x1074) *C(1441,3 476x1074)]]", True);
    Expect ("open, open, open, focus left, move down", "V[H[A C] *B]");
    Expect ("open, open, splitv, open, parent, close", "H[*A]");
@@ -317,6 +319,23 @@ begin
    Expect ("open, open, drag A 1440 540", "H[B *A]");
    Expect ("open, open, open, drag A 1910 540", "H[B C *A]");
    Expect ("open, open, drag A 480 540", "H[*A B]");
+
+   Expect ("open, open, full, float", "H[A] +*B");
+   pragma Assert (S.Nodes (S.Current).Full = S.Focus);  --  floating it does not end fullscreen
+
+   --  A drop on a panel does nothing
+   Expect ("open, open", "H[A *B]");
+   S.Usable.Height := S.Usable.Height - 20;
+   Arrange (S);
+   declare
+      D     : Drop;
+      Strip : Box;
+   begin
+      Aim (S, S.Focus, 480, S.Usable.Height - 5, D);
+      Strip := D.Shape;
+      Aim (S, S.Focus, 480, S.Usable.Height + 5, D);
+      pragma Assert (D.Target = None and then D.Shape = Strip and then Strip.Width > 0);
+   end;
 
    Random_Commands (300_000);
    Put_Line ("tree: ok");
