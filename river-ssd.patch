@@ -337,6 +337,21 @@ index c82dea9..ea436d2 100644
      {
          var it = server.input_manager.seats.iterator(.forward);
          while (it.next()) |seat| {
+diff --git a/river/WindowManager.zig b/river/WindowManager.zig
+index bf0c432..8f89d88 100644
+--- a/river/WindowManager.zig
++++ b/river/WindowManager.zig
+@@ -317,8 +317,9 @@ fn manageStart(wm: *WindowManager) void {
+             } else {
+                 wm_v1.sendSessionUnlocked();
+             }
++            // Only once told: a window manager that starts later has to hear it too
++            wm.sent.session_locked = session_locked;
+         }
+-        wm.sent.session_locked = session_locked;
+     }
+ 
+     server.om.autoLayout();
 diff --git a/river/XdgToplevel.zig b/river/XdgToplevel.zig
 index 1a69598..635c9a4 100644
 --- a/river/XdgToplevel.zig

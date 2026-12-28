@@ -411,6 +411,7 @@ def special_lock():
     run("open", "open")
     lock = start("swaylock", "-c", "123456")
     wait(lambda: Shot().at(5, 5) == 0x123456, "the lock screen")
+    without_thalweg(lambda: time.sleep(0.3))  # the next one has to hear of the lock too
     key("logo", name="q")
     key("logo", name="5")
     with_mod(lambda: pointer.drag((100, 100), (1500, 500)))
