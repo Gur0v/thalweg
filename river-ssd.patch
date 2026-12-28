@@ -1,32 +1,86 @@
+diff --git a/river/Server.zig b/river/Server.zig
+index 1c08f2a..63ec32c 100644
 --- a/river/Server.zig
 +++ b/river/Server.zig
-@@ -3,6 +3,9 @@
+@@ -3,6 +3,33 @@
  
  const Server = @This();
  
-+extern fn wlr_server_decoration_manager_create(wl_server: *wl.Server) ?*anyopaque;
-+extern fn wlr_server_decoration_manager_set_default_mode(manager: *anyopaque, mode: u32) void;
++/// The older org_kde_kwin_server_decoration protocol. GTK only leaves out its
++/// title bar if this is there and the default is "server".
++const KdeDecorations = extern struct {
++    const Decoration = extern struct {
++        resource: *anyopaque,
++        surface: *wlr.Surface,
++        link: wl.list.Link,
++        mode: u32,
++    };
++    const mode_server = 2;
++
++    global: *wl.Global,
++    resources: wl.list.Link,
++    decorations: wl.list.Head(Decoration, .link),
++
++    extern fn wlr_server_decoration_manager_create(wl_server: *wl.Server) ?*KdeDecorations;
++    extern fn wlr_server_decoration_manager_set_default_mode(manager: *KdeDecorations, mode: u32) void;
++
++    pub fn wantsServerSide(manager: *KdeDecorations, surface: *wlr.Surface) bool {
++        var it = manager.decorations.iterator(.forward);
++        while (it.next()) |decoration| {
++            if (decoration.surface == surface) return decoration.mode == mode_server;
++        }
++        return false;
++    }
++};
 +
  const build_options = @import("build_options");
  const std = @import("std");
  const assert = std.debug.assert;
-@@ -248,6 +251,11 @@
+@@ -71,6 +98,7 @@ cursor_shape_manager: *wlr.CursorShapeManagerV1,
+ 
+ xdg_shell: *wlr.XdgShell,
+ xdg_decoration_manager: *wlr.XdgDecorationManagerV1,
++kde_decorations: *KdeDecorations,
+ xdg_activation: *wlr.XdgActivationV1,
+ xdg_foreign_registry: *wlr.XdgForeignRegistry,
+ xdg_foreign_v2: *wlr.XdgForeignV2,
+@@ -167,6 +195,7 @@ pub fn init(server: *Server, runtime_xwayland: bool) !void {
+ 
+         .xdg_shell = try wlr.XdgShell.create(wl_server, 5),
+         .xdg_decoration_manager = try wlr.XdgDecorationManagerV1.create(wl_server),
++        .kde_decorations = KdeDecorations.wlr_server_decoration_manager_create(wl_server) orelse return error.OutOfMemory,
+         .xdg_activation = try wlr.XdgActivationV1.create(wl_server),
+         .xdg_foreign_registry = xdg_foreign_registry,
+         .xdg_foreign_v2 = try wlr.XdgForeignV2.create(wl_server, xdg_foreign_registry),
+@@ -248,6 +277,7 @@ pub fn init(server: *Server, runtime_xwayland: bool) !void {
      server.renderer.events.lost.add(&server.renderer_lost);
      server.xdg_shell.events.new_toplevel.add(&server.new_xdg_toplevel);
      server.xdg_decoration_manager.events.new_toplevel_decoration.add(&server.new_toplevel_decoration);
-+    // GTK only leaves out its title bar if this older protocol is there and says "server" (2)
-+    wlr_server_decoration_manager_set_default_mode(
-+        wlr_server_decoration_manager_create(wl_server) orelse return error.OutOfMemory,
-+        2,
-+    );
++    KdeDecorations.wlr_server_decoration_manager_set_default_mode(server.kde_decorations, KdeDecorations.mode_server);
      server.xdg_activation.events.request_activate.add(&server.request_activate);
      server.cursor_shape_manager.events.request_set_shape.add(&server.request_set_cursor_shape);
      server.toplevel_capture_source_manager.events.new_request.add(&server.toplevel_capture_request);
-@@ -342,6 +350,7 @@
-     // advertise the global to clients and invoke this filter before returning
-     // the new global pointer.
-     if ((mem.orderZ(u8, global.getInterface().name, "wl_output") == .eq) or
-+        (mem.orderZ(u8, global.getInterface().name, "org_kde_kwin_server_decoration_manager") == .eq) or
-         (mem.orderZ(u8, global.getInterface().name, "wl_seat") == .eq))
-     {
-         return true;
+@@ -362,6 +392,7 @@ fn allowlist(server: *Server, global: *const wl.Global) bool {
+         global == server.cursor_shape_manager.global or
+         global == server.xdg_shell.global or
+         global == server.xdg_decoration_manager.global or
++        global == server.kde_decorations.global or
+         global == server.xdg_activation.global or
+         global == server.xdg_foreign_v2.exporter.global or
+         global == server.xdg_foreign_v2.importer.global or
+diff --git a/river/XdgToplevel.zig b/river/XdgToplevel.zig
+index 1a69598..4c145c3 100644
+--- a/river/XdgToplevel.zig
++++ b/river/XdgToplevel.zig
+@@ -319,6 +319,11 @@ fn handleCommit(listener: *wl.Listener(*wlr.Surface), _: *wlr.Surface) void {
+         .max_height = @intCast(toplevel.wlr_toplevel.current.max_height),
+     });
+ 
++    if (toplevel.decoration == null) {
++        const ssd = server.kde_decorations.wantsServerSide(toplevel.wlr_toplevel.base.surface);
++        window.setDecorationHint(if (ssd) .prefers_ssd else .only_supports_csd);
++    }
++
+     if (toplevel.wlr_toplevel.base.initial_commit) {
+         assert(window.state != .ready);
+         window.state = .ready;

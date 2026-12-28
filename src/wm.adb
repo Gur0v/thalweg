@@ -49,6 +49,7 @@ package body Wm is
       App        : Unbounded_String;
       Parent     : River_Window_V1 := River_Window_V1 (Wl.Null_Object);
       Fixed_Size : Boolean := False;
+      Own_Frame  : Boolean := False;   --  the app wants to draw its own, and may while it floats
       Width      : Integer := 0;       --  what the app has drawn
       Height     : Integer := 0;
       Asked      : Box := (others => <>);  --  what it was last told to be
@@ -259,6 +260,7 @@ package body Wm is
    overriding procedure On_Dimensions_Hint
      (H : in out Session; Self : River_Window_V1; Min_Width, Min_Height, Max_Width, Max_Height : Integer_32);
    overriding procedure On_Dimensions (H : in out Session; Self : River_Window_V1; Width, Height : Integer_32);
+   overriding procedure On_Decoration_Hint (H : in out Session; Self : River_Window_V1; Hint : Unsigned_32);
    overriding procedure On_Fullscreen_Requested
      (H : in out Session; Self : River_Window_V1; Output : River_Output_V1);
    overriding procedure On_Exit_Fullscreen_Requested (H : in out Session; Self : River_Window_V1);
@@ -444,6 +446,14 @@ package body Wm is
         Min_Width /= 0 and then Min_Height /= 0
         and then (Min_Width = Max_Width or else Min_Height = Max_Height);
    end On_Dimensions_Hint;
+
+   overriding procedure On_Decoration_Hint (H : in out Session; Self : River_Window_V1; Hint : Unsigned_32) is
+      C : Client renames Clients (Find (Self));
+   begin
+      C.Own_Frame := Hint in River_Window_V1_Decoration_Hint_Only_Supports_Csd
+                           | River_Window_V1_Decoration_Hint_Prefers_Csd;
+      C.Told := False;
+   end On_Decoration_Hint;
 
    overriding procedure On_Dimensions (H : in out Session; Self : River_Window_V1; Width, Height : Integer_32) is
       C : Client renames Clients (Find (Self));
@@ -935,6 +945,11 @@ package body Wm is
       if not C.Told or else C.Tiled = Loose (C.Slot) then
          C.Tiled := not Loose (C.Slot);
          Set_Tiled (C.Win, (if C.Tiled then All_Edges else River_Window_V1_Edges_None));
+         if C.Own_Frame and then not C.Tiled then
+            Use_Csd (C.Win);
+         else
+            Use_Ssd (C.Win);
+         end if;
       end if;
 
       if not C.Full and then (not C.Told or else Visible (C.Slot)) then
@@ -1061,7 +1076,8 @@ package body Wm is
       else
          Set_Content_Clip_Box (C.Win, 0, 0, 0, 0);
       end if;
-      Set_Borders (C.Win, All_Edges, Settings.Border,
+      Set_Borders (C.Win, (if C.Own_Frame and then Loose (C.Slot) then River_Window_V1_Edges_None else All_Edges),
+                   Settings.Border,
                    Part (Colour, 16), Part (Colour, 8), Part (Colour, 0), Unsigned_32'Last);
    end Draw;
 

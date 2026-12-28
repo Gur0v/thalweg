@@ -277,15 +277,20 @@ def special_short_lived():
 
 
 def special_dialog():
-    """A window of a fixed size floats in the middle, even if it only tells its size when it draws"""
+    """A window of a fixed size floats in the middle, even if it only tells its size when it draws,
+    and has a border unless it draws its own frame"""
     run("open", "open")
     before = on_screen(settle())
-    dialog = Dialog(os.path.join(runtime, env["WAYLAND_DISPLAY"]), 400, 200, COLOURS["F"] & 0xFF)
-    wait(lambda: Shot().rect(COLOURS["F"]), "the dialog")
-    after = on_screen(settle())
-    assert after.pop("F") == (((WIDTH - 400) // 2, (HEIGHT - 200) // 2, 400, 200), LOOKS["FOCUSED"]), after
-    assert after["A"] == before["A"], "the dialog moved another window"
-    dialog.sock.close()
+    for own_frame in False, True:
+        dialog = Dialog(os.path.join(runtime, env["WAYLAND_DISPLAY"]), 400, 200, COLOURS["F"] & 0xFF, own_frame)
+        wait(lambda: Shot().rect(COLOURS["F"]), "the dialog")
+        after = on_screen(settle())
+        rect, look = after.pop("F")
+        assert rect == ((WIDTH - 400) // 2, (HEIGHT - 200) // 2, 400, 200), rect
+        assert (look == LOOKS["FOCUSED"]) != own_frame, f"own frame: {own_frame}, border: {look}"
+        assert after["A"] == before["A"], "the dialog moved another window"
+        dialog.sock.shutdown(socket.SHUT_RDWR)
+        wait(lambda: not Shot().rect(COLOURS["F"]), "the end of the dialog")
 
 
 def special_request():

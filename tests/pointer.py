@@ -53,26 +53,29 @@ class Client:
 
 class Dialog(Client):
     """A window that, like GTK's, only tells its fixed size along with its first frame"""
-    def __init__(self, path, width, height, grey):
-        super().__init__(path, "wl_compositor", "xdg_wm_base", "wp_single_pixel_buffer_manager_v1", "wp_viewporter")
-        self.send(4, 0, struct.pack("=I", 8))  # create_surface
-        self.send(5, 2, struct.pack("=II", 9, 8))  # get_xdg_surface
-        self.send(9, 1, struct.pack("=I", 10))  # get_toplevel
-        self.send(6, 1, struct.pack("=IIIII", 11, *[grey * 0x01010101] * 3, 0xFFFFFFFF))  # create_u32_rgba_buffer
-        self.send(7, 1, struct.pack("=II", 12, 8))  # get_viewport
-        self.send(8, 6)  # commit
+    def __init__(self, path, width, height, grey, own_frame):
+        super().__init__(path, "wl_compositor", "xdg_wm_base", "wp_single_pixel_buffer_manager_v1", "wp_viewporter",
+                         "org_kde_kwin_server_decoration_manager")
+        self.send(4, 0, struct.pack("=I", 9))  # create_surface
+        self.send(5, 2, struct.pack("=II", 10, 9))  # get_xdg_surface
+        self.send(10, 1, struct.pack("=I", 11))  # get_toplevel
+        self.send(6, 1, struct.pack("=IIIII", 12, *[grey * 0x01010101] * 3, 0xFFFFFFFF))  # create_u32_rgba_buffer
+        self.send(7, 1, struct.pack("=II", 13, 9))  # get_viewport
+        self.send(9, 6)  # commit
+        self.send(8, 0, struct.pack("=II", 14, 9))  # create
+        self.send(14, 1, struct.pack("=I", 1 if own_frame else 2))  # request_mode
         self.size = struct.pack("=II", width, height)
         threading.Thread(target=self.draw, daemon=True).start()
 
     def draw(self):
         for target, opcode, data in self.events():
-            if (target, opcode) == (9, 0):  # configure
-                self.send(9, 4, data)  # ack_configure
-                self.send(10, 7, self.size)  # set_max_size
-                self.send(10, 8, self.size)  # set_min_size
-                self.send(12, 2, self.size)  # set_destination
-                self.send(8, 1, struct.pack("=III", 11, 0, 0))  # attach
-                self.send(8, 6)
+            if (target, opcode) == (10, 0):  # configure
+                self.send(10, 4, data)  # ack_configure
+                self.send(11, 7, self.size)  # set_max_size
+                self.send(11, 8, self.size)  # set_min_size
+                self.send(13, 2, self.size)  # set_destination
+                self.send(9, 1, struct.pack("=III", 12, 0, 0))  # attach
+                self.send(9, 6)
 
 
 class Pointer(Client):
