@@ -14,10 +14,12 @@ Then, from a TTY:
 
 ```sh
 PATH=$PWD/result/bin:$PWD/result-2/bin:$PATH
-river -c 'while kill -0 $PPID; do thalweg; sleep 0.2; done'
+river -c 'while kill -0 $PPID; do thalweg || sleep 0.2; done'
 ```
 
-The loop starts thalweg again when you restart it. Your windows stay open and keep their workspaces.
+The loop starts thalweg again when you restart it. Your windows stay open and where they were. After a crash they only keep their workspaces.
+
+The first window of a program opens on the workspace where you started it, even if you have moved on.
 
 This builds river with a small patch, `river-ssd.patch`. It stops GTK apps from drawing their own title bars, and a slow app no longer holds up a focus change. Plain river works too.
 

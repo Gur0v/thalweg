@@ -80,11 +80,13 @@ class Dialog(Client):
 
 
 class App(Client):
-    """A window that takes any size it gets, counts the keys it gets, and with drag starts a drag and drop on a click"""
-    def __init__(self, path, grey, draws=True, drag=False):
+    """A window that takes any size it gets, counts the keys it gets, and with drag starts a drag and drop on a click.
+    With once it draws a single frame, when it has heard of that many sizes, and only for the first of them."""
+    def __init__(self, path, grey, draws=True, drag=False, once=0):
         super().__init__(path, "wl_compositor", "xdg_wm_base", "wp_single_pixel_buffer_manager_v1", "wp_viewporter",
                          "wl_seat", "wl_data_device_manager")
         self.draws, self.drag, self.keys, self.size = draws, drag, 0, (400, 200)
+        self.once, self.heard, self.states = once, [], []
         self.send(4, 0, struct.pack("=I", 10))  # create_surface
         self.send(5, 2, struct.pack("=II", 11, 10))  # get_xdg_surface
         self.send(11, 1, struct.pack("=I", 12))  # get_toplevel
@@ -106,16 +108,26 @@ class App(Client):
     def close(self):
         self.sock.shutdown(socket.SHUT_RDWR)
 
+    def frame(self, serial):
+        self.send(11, 4, serial)  # ack_configure
+        self.send(14, 2, struct.pack("=II", *self.size))  # set_destination
+        self.send(10, 1, struct.pack("=III", 13, 0, 0))  # attach
+        self.send(10, 6)
+
     def loop(self):
         try:
             for target, opcode, data in self.events():
                 if (target, opcode) == (12, 0):  # configure
                     self.size = max(struct.unpack("=II", data[:8]), (1, 1))
+                    self.states.append(set(struct.unpack(f"={len(data) // 4 - 3}I", data[12:])))
+                elif (target, opcode) == (11, 0) and self.once:
+                    self.heard.append(data)
+                    if len(self.heard) == self.once:
+                        self.frame(self.heard[0])
+                    elif len(self.heard) > self.once:
+                        self.send(11, 4, data)  # ack_configure
                 elif (target, opcode) == (11, 0) and self.draws:  # configure
-                    self.send(11, 4, data)  # ack_configure
-                    self.send(14, 2, struct.pack("=II", *self.size))  # set_destination
-                    self.send(10, 1, struct.pack("=III", 13, 0, 0))  # attach
-                    self.send(10, 6)
+                    self.frame(data)
                 elif (target, opcode) == (15, 3) and self.drag:  # button
                     serial, _, _, down = struct.unpack("=IIII", data)
                     if down:

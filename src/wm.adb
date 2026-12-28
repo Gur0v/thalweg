@@ -1,8 +1,10 @@
 with Ada.Calendar;          use Ada.Calendar;
 with Ada.Containers.Vectors;
 with Ada.Directories;
+with Ada.Environment_Variables;
 with Ada.Exceptions;
 with Ada.Streams;           use Ada.Streams;
+with Ada.Streams.Stream_IO;
 with Ada.Strings.Fixed;     use Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Text_IO;           use Ada.Text_IO;
@@ -46,6 +48,7 @@ package body Wm is
       Fresh      : Boolean := True;
       Id         : Unbounded_String;
       App        : Unbounded_String;
+      Pid        : Integer := 0;
       Parent     : River_Window_V1 := River_Window_V1 (Wl.Null_Object);
       Fixed_Size : Boolean := False;
       Own_Frame  : Boolean := False;   --  the app wants to draw its own, and may while it floats
@@ -131,12 +134,93 @@ package body Wm is
      (Pid, Policy : Interfaces.C.int; Priority : not null access constant Interfaces.C.int) return Interfaces.C.int
      with Import, Convention => C, External_Name => "sched_setscheduler";
 
+   --  Programs started a moment ago, which open their first window where the user was then. Like in
+   --  sway, except that a variable tells them apart instead of a process that may be gone by then.
+   Launch_Variable : constant String := "THALWEG_LAUNCH";
+   type Launch is record
+      Token : Unbounded_String;
+      Home  : Tree.Node;
+      Since : Time;
+   end record;
+   package Launch_Lists is new Ada.Containers.Vectors (Positive, Launch);
+   Launches : Launch_Lists.Vector;
+
+   procedure Forget_Old_Launches is
+   begin
+      while not Launches.Is_Empty and then Clock - Launches.First_Element.Since not in 0.0 .. 30.0 loop
+         Launches.Delete_First;
+      end loop;
+   end Forget_Old_Launches;
+
+   function Clock_Token return String is
+     (Trim (Duration'Image (Clock - Time_Of (2020, 1, 1)), Ada.Strings.Left));
+
    function Start (Command : String) return GNAT.OS_Lib.Process_Id is
       Dash_C : aliased String := "-c";
       Text   : aliased String := Command;
    begin
+      Forget_Old_Launches;
+      Launches.Append (Launch'(To_Unbounded_String (Clock_Token), S.Current, Clock));
+      Ada.Environment_Variables.Set (Launch_Variable, To_String (Launches.Last_Element.Token));
       return GNAT.OS_Lib.Non_Blocking_Spawn ("/bin/sh", [Dash_C'Unchecked_Access, Text'Unchecked_Access]);
    end Start;
+
+   --  The value of Name in a file of /proc about a process, or "" if there is none or it may not be read
+   function About (Pid : Integer; File, Name : String) return String is
+      F : File_Type;
+   begin
+      Open (F, In_File, "/proc/" & Trim (Pid'Image, Ada.Strings.Left) & "/" & File);
+      while not End_Of_File (F) loop
+         declare
+            Line  : constant String := ASCII.NUL & Get_Line (F) & ASCII.NUL;
+            Found : constant Natural := Index (Line, ASCII.NUL & Name);
+            From  : constant Positive := Found + Name'Length + 1;
+         begin
+            if Found > 0 then
+               Close (F);
+               return Line (From .. Index (Line, [ASCII.NUL], From) - 1);
+            end if;
+         end;
+      end loop;
+      Close (F);
+      return "";
+   exception
+      when Name_Error | Use_Error | Device_Error | End_Error =>
+         if Is_Open (F) then
+            Close (F);
+         end if;
+         return "";
+   end About;
+
+   --  The workspace where the program of this process was started, None if its first window is long there.
+   --  A sandbox takes the variable away from the program, but not from the processes above it.
+   function Take_Launch (Pid : Integer) return Tree.Node is
+      Current : Integer := Pid;
+      Home    : Tree.Node := None;
+   begin
+      Forget_Old_Launches;
+      for Depth in 1 .. 64 loop
+         exit when Current <= 1 or else Launches.Is_Empty;
+         declare
+            Token : constant String := About (Current, "environ", Launch_Variable & "=");
+            Above : constant String := About (Current, "status", "PPid:" & ASCII.HT);
+         begin
+            if Token /= "" then
+               for I in 1 .. Launches.Last_Index loop
+                  if Launches (I).Token = Token then
+                     Home := Launches (I).Home;
+                     Launches.Delete (I);
+                     exit;
+                  end if;
+               end loop;
+               return Home;
+            end if;
+            exit when Above = "";
+            Current := Integer'Value (Above);
+         end;
+      end loop;
+      return None;
+   end Take_Launch;
 
    ------------------------------------------------------------- saved state
 
@@ -207,6 +291,58 @@ package body Wm is
       end if;
    end Save;
 
+   --  The whole layout, for the thalweg that takes over when the user restarts it. There is none after
+   --  a crash, which the layout may have caused, and it only fits a thalweg with the same Tree.
+   Layout_File : constant String := State_File & ".tree";
+   type Names is array (Window) of Unbounded_String;
+   Known : Names;  --  windows of the last thalweg that are still to come, by their place in S
+
+   function Layout_Version return String is (Tree'Version & Parent_Process'Image);
+
+   procedure Save_Layout is
+      use Ada.Streams.Stream_IO;
+      F    : Ada.Streams.Stream_IO.File_Type;
+      Here : Names;
+   begin
+      for C of Clients loop
+         if C.Slot in Window then
+            Here (C.Slot) := C.Id;
+         end if;
+      end loop;
+      Create (F, Out_File, Layout_File);
+      String'Write (Stream (F), Layout_Version);
+      State'Write (Stream (F), S);
+      Names'Write (Stream (F), Here);
+      Close (F);
+   exception
+      when X : others => Log ("cannot save the layout: " & Ada.Exceptions.Exception_Message (X));
+   end Save_Layout;
+
+   procedure Load_Layout is
+      use Ada.Streams.Stream_IO;
+      F       : Ada.Streams.Stream_IO.File_Type;
+      Version : String (Layout_Version'Range);
+      Old     : State;
+      There   : Names;
+   begin
+      if not Ada.Directories.Exists (Layout_File) then
+         return;
+      end if;
+      Open (F, In_File, Layout_File);
+      Ada.Directories.Delete_File (Layout_File);  --  first, so that it cannot crash two in a row
+      String'Read (Stream (F), Version);
+      if Version = Layout_Version then
+         State'Read (Stream (F), Old);
+         Names'Read (Stream (F), There);
+         S := Old;
+         Known := There;
+         Restoring := None;
+      end if;
+      Close (F);
+   exception
+      when X : others => Log ("starting without the old layout: " & Ada.Exceptions.Exception_Message (X));
+   end Load_Layout;
+
    ------------------------------------------------------------- helpers
 
    function Find (Win : River_Window_V1) return Natural is
@@ -274,6 +410,7 @@ package body Wm is
    overriding procedure On_Closed (H : in out Session; Self : River_Window_V1);
    overriding procedure On_App_Id (H : in out Session; Self : River_Window_V1; App_Id : String);
    overriding procedure On_Identifier (H : in out Session; Self : River_Window_V1; Identifier : String);
+   overriding procedure On_Unreliable_Pid (H : in out Session; Self : River_Window_V1; Unreliable_Pid : Integer_32);
    overriding procedure On_Parent (H : in out Session; Self : River_Window_V1; Parent : River_Window_V1);
    overriding procedure On_Dimensions_Hint
      (H : in out Session; Self : River_Window_V1; Min_Width, Min_Height, Max_Width, Max_Height : Integer_32);
@@ -453,6 +590,11 @@ package body Wm is
       Clients (Find (Self)).Id := To_Unbounded_String (Identifier);
    end On_Identifier;
 
+   overriding procedure On_Unreliable_Pid (H : in out Session; Self : River_Window_V1; Unreliable_Pid : Integer_32) is
+   begin
+      Clients (Find (Self)).Pid := Integer (Unreliable_Pid);
+   end On_Unreliable_Pid;
+
    overriding procedure On_Parent (H : in out Session; Self : River_Window_V1; Parent : River_Window_V1) is
    begin
       Clients (Find (Self)).Parent := Parent;
@@ -568,16 +710,34 @@ package body Wm is
         or else Starts_With_Any (C.App, Settings.Floating_Apps);
       Use_Ssd (C.Win);
       Set_Capabilities (C.Win, River_Window_V1_Capabilities_Fullscreen);
-      if Kind = ' ' and then not Float and then C.Width = 0 then
+      for N in Window loop
+         if C.Id /= "" and then Known (N) = C.Id then
+            Known (N) := Null_Unbounded_String;
+            C.Slot := N;
+         end if;
+      end loop;
+      if C.Slot = None and then Kind = ' ' and then not Float and then C.Width = 0 then
          return;  --  GTK only tells a fixed size along with its first frame, so wait for that like sway
       end if;
       C.Fresh := False;
       C.Told := False;
+      --  River leaves windows as the last thalweg had them
+      Exit_Fullscreen (C.Win);
+      Inform_Not_Fullscreen (C.Win);
 
-      if Kind /= ' ' then
+      if C.Slot in Window then
+         if C.Full then
+            Set_Fullscreen (S, C.Slot, True);
+            C.Full := False;
+         end if;
+         return;
+      elsif Kind /= ' ' then
          Float := Kind /= 't';
       elsif Parent /= None and then S.Nodes (S.Current).Full = Parent then
          Set_Fullscreen (S, Parent, False);  --  or its dialog would open out of sight
+      end if;
+      if Kind = ' ' then
+         Home := Take_Launch (C.Pid);
       end if;
       Add (S, (if Home in Workspace then Home else S.Current), Float, C.Slot);
       if C.Slot = None then
@@ -1058,6 +1218,13 @@ package body Wm is
             Place_New (C);
          end if;
       end loop;
+      if not Ready then
+         for N in Window loop
+            if S.Nodes (N).Used and then (for all C of Clients => C.Slot /= N) then
+               Remove (S, N);  --  closed while there was no thalweg
+            end if;
+         end loop;
+      end if;
       if Restoring in Workspace then
          Switch_To (S, Restoring);
          Restoring := None;
@@ -1294,6 +1461,7 @@ package body Wm is
       Unused := Set_Scheduler (0, Reset_On_Fork, Normal'Access);
       Load;
       Reset (S);
+      Load_Layout;
       S.Gap := Settings.Gap;
       S.Border := Settings.Border;
       Set_Handler (H'Unchecked_Access);
@@ -1345,6 +1513,9 @@ package body Wm is
             end if;
          end loop;
       end loop;
+      if Ready then
+         Save_Layout;
+      end if;
    end Run;
 
 end Wm;

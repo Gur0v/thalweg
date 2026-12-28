@@ -84,10 +84,14 @@ def key(*mods, name):
     subprocess.run(["wtype", *held, "-k", name], env=env, check=True)
 
 
-def open_window(name):
+def start_window(name):
     opened[name] = start("foot", "-c", "/dev/null", "-o", f"colors-dark.background={COLOURS[name]:06x}", "-o",
                          "initial-window-size-pixels=700x500", "-o", "resize-by-cells=no", "-o", "cursor.blink=no",
                          "-a", name, "sh", "-c", "printf '\\033[?25l'; exec sleep 1000")
+
+
+def open_window(name):
+    start_window(name)
     wait(lambda: Shot().rect(COLOURS[name]), f"window {name}")
 
 
@@ -409,6 +413,112 @@ def special_restart():
     assert state_lines()[0].startswith("5 "), f"on another workspace after a restart: {state_lines()[0]}"
 
 
+def special_restart_layout():
+    """The restart key keeps splits, sizes, places and fullscreen, also when windows come and go meanwhile"""
+    def restart(meanwhile):
+        os.kill(shell_pid(), signal.SIGSTOP)
+        old = thalweg_pid()
+        key("logo", "shift", name="c")
+        time.sleep(0.3)
+        meanwhile()
+        os.kill(shell_pid(), signal.SIGCONT)
+        replaced(old)
+
+    run("open", "open", "splitv", "open", "open")
+    key("logo", "shift", name="space")
+    settle()
+    with_mod(lambda: pointer.drag((960, 540), (300, 700)))
+    key("logo", name="space")
+    with_mod(lambda: pointer.drag((1500, 200), (1300, 100), RIGHT))
+    pointer.move(WIDTH - 1, HEIGHT - 1)
+    before = on_screen(settle())
+    restart(lambda: None)
+    wait(lambda: on_screen(settle()) == before, "the same picture")
+    key("logo", name="f")
+    wait(lambda: len(on_screen(settle())) == 1, "fullscreen")
+    full = on_screen(settle())
+    key("logo", name="2")
+    open_window("E")
+    restart(lambda: start_window("F"))
+    wait(lambda: set(on_screen(settle())) == {"E", "F"}, "the new window beside E")
+    key("logo", name="1")
+    wait(lambda: on_screen(settle()) == full, "fullscreen on workspace 1")
+    key("logo", name="f")
+    wait(lambda: on_screen(settle()) == before, "the same picture after fullscreen")
+
+    #  A window that closed meanwhile leaves no hole
+    restart(opened["A"].kill)
+    wait(lambda: set(on_screen(settle())) == {"B", "C", "D"}, "A gone")
+    assert on_screen(settle())["B"][0][0] == 3 + BORDER, on_screen(settle())
+
+    #  Nonsense in place of the layout is ignored, and gone afterwards
+    old = thalweg_pid()
+    open(state + ".tree", "w").write("nonsense" * 999)
+    os.kill(old, signal.SIGKILL)
+    replaced(old)
+    wait(lambda: not os.path.exists(state + ".tree"), "the bad layout to go")
+    wait(lambda: set(on_screen(settle())) == {"B", "C", "D"}, "the windows after a bad layout")
+
+
+def special_restart_unnoticed():
+    """Apps stay in fullscreen while thalweg restarts, and get no title bars"""
+    a, b = apps()
+    before = on_screen(settle())
+    b.full(True)
+    wait(lambda: set(on_screen(settle())) == {"B"}, "B in fullscreen")
+    for i in range(5):
+        a.states.clear()
+        b.states.clear()
+        old = thalweg_pid()
+        key("logo", "shift", name="c")
+        replaced(old)
+        settle()
+        assert set(on_screen(settle())) == {"B"}, "out of fullscreen"
+        assert all(2 in s for s in b.states), f"B was told to leave fullscreen: {b.states}"
+        assert all({5, 6, 7, 8} <= s for s in a.states), f"A was told that it is not tiled: {a.states}"
+    #  After a crash fullscreen ends, also for the app
+    old = thalweg_pid()
+    os.kill(old, signal.SIGKILL)
+    replaced(old)
+    wait(lambda: on_screen(settle()) == before, "both windows after a crash")
+    assert 2 not in b.states[-1], b.states
+
+
+def special_launch():
+    """The first window of a program opens where the program was started, even from a sandbox without its variables"""
+    script = os.path.join(runtime, "bin")
+    os.mkdir(script)
+    foot = shutil.which("foot")
+    with open(os.path.join(script, "foot"), "w") as out:
+        out.write(f"""#!/bin/sh
+[ -e {runtime}/second ] || {{ touch {runtime}/second; sleep 1; }}
+env -i PATH="$PATH" WAYLAND_DISPLAY="$WAYLAND_DISPLAY" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" HOME="$HOME" {foot} -c /dev/null -a first sleep 1
+{foot} -c /dev/null -a second
+:
+""")
+    os.chmod(os.path.join(script, "foot"), 0o755)
+    keep_keyboard()
+    key("logo", name="Return")
+    key("logo", name="3")
+    first = wait(lambda: [l for l in state_lines() if l.endswith(" first")], "the first window")
+    assert first[0].split()[1:3] == ["1", "t"], first
+    assert state_lines()[0].startswith("3 "), "the workspace changed"
+    second = wait(lambda: [l for l in state_lines() if l.endswith(" second")], "the second window")
+    assert second[0].split()[1] == "3", second
+
+
+def special_first_frame():
+    """A window that was about to draw its only frame when thalweg restarted does show up"""
+    keep_keyboard()
+    ghost = App(display(), COLOURS["A"] & 0xFF, once=2)
+    wait(lambda: ghost.heard, "the first size")
+    without_thalweg(lambda: None)
+    if len(ghost.heard) == 1:  # river sent no second size, on which it would have drawn
+        ghost.once = 1
+        ghost.frame(ghost.heard[0])
+    wait(lambda: len(state_lines()) == 2 and Shot().rect(COLOURS["A"]), "the window")
+
+
 def special_lock():
     run("open", "open")
     lock = start("swaylock", "-c", "123456")
@@ -602,7 +712,8 @@ CASES = [
     "special_hang", "special_exit", "special_restart", "special_lock", "special_repeat", "special_short_lived",
     "special_dialog", "special_slow_app", "special_stubborn_app", "special_request",
     "special_drag_and_drop", "special_undrawn", "special_stall", "special_screen_off", "special_disk_full",
-    "special_restart_order",
+    "special_restart_order", "special_restart_layout", "special_restart_unnoticed", "special_launch",
+    "special_first_frame",
     "open, open, open, focus left, move left, move down",
     "open, open, splitv, open, parent, move left, splith, open",
     "open, open, toggle, open, focus up, close, toggle",
@@ -669,8 +780,7 @@ try:
     else:
         river = subprocess.Popen(
             ["river", "-no-xwayland", "-log-level", "info", "-c",
-             f"echo $WAYLAND_DISPLAY $$ >{ready}; while kill -0 $PPID; do {thalweg}; "
-             "sleep 0.1; done"],
+             f"export PATH={runtime}/bin:$PATH; echo $WAYLAND_DISPLAY $$ >{ready}; while kill -0 $PPID; do {thalweg} || sleep 0.1; done"],
             env=env, stdout=log, stderr=log, start_new_session=True)
     env["WAYLAND_DISPLAY"] = wait(lambda: os.path.exists(ready) and open(ready).read().split(), "river")[0]
     state = os.path.join(runtime, "thalweg-" + env["WAYLAND_DISPLAY"])
